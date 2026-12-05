@@ -1,0 +1,15 @@
+[package]
+name = "amp-core"
+description = "AmpForge guitar amplifier and effects engine — pure Rust, no dependencies"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+
+[lib]
+name = "amp_core"
+path = "src/lib.rs"

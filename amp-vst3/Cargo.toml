@@ -1,0 +1,17 @@
+[package]
+name = "amp-vst3"
+description = "VST3 wrapper for the AmpForge engine — hand-written COM-style ABI in pure Rust"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+amp-core = { path = "../amp-core" }
+
+[lib]
+name = "ampforge"
+crate-type = ["cdylib", "rlib"]
+path = "src/lib.rs"

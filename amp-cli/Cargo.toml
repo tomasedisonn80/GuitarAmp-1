@@ -1,0 +1,16 @@
+[package]
+name = "amp-cli"
+description = "Offline renderer and diagnostic tool for the AmpForge engine"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+amp-core = { path = "../amp-core" }
+
+[[bin]]
+name = "ampforge"
+path = "src/main.rs"

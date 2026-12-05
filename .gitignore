@@ -1,0 +1,10 @@
+/target
+/dist
+**/*.vst3/
+*.so
+*.dylib
+*.dll
+*.wav
+*.aiff
+*.flac
+.DS_Store

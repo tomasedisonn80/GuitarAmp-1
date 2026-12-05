@@ -1,0 +1,23 @@
+[workspace]
+resolver = "2"
+members = ["amp-core", "amp-vst3", "amp-cli"]
+
+[workspace.package]
+version = "1.0.0"
+edition = "2021"
+rust-version = "1.75"
+license = "MIT OR Apache-2.0"
+authors = ["AmpForge contributors"]
+repository = "https://github.com/tomasedisonn80/GuitarAmp-1"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
+panic = "abort"
+debug = false
+strip = "debuginfo"
+
+[profile.bench]
+opt-level = 3
+lto = "thin"

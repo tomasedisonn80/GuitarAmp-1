@@ -1,0 +1,204 @@
+//! Procedural impulse-response synthesis.
+//!
+//! Cabinets are modelled as a small set of resonant "modes" (cone, box, coil,
+//! breakup) plus a noise-excited broadband component, an early-reflection
+//! cluster and a diffuse tail. That gives an IR with the time-domain shape of a
+//! close-miked cabinet without shipping any sample data.
+
+use super::math::{blackman, Rng};
+use super::noise::Noise;
+
+/// One resonant mode of a speaker / cabinet.
+#[derive(Clone, Copy, Debug)]
+pub struct Mode {
+    /// Resonant frequency in Hz.
+    pub freq: f32,
+    /// Quality factor.
+    pub q: f32,
+    /// Relative level in dB.
+    pub gain_db: f32,
+    /// Decay time in milliseconds (`0` = derive from Q).
+    pub decay_ms: f32,
+}
+
+impl Mode {
+    /// Build a mode.
+    pub const fn new(freq: f32, q: f32, gain_db: f32, decay_ms: f32) -> Self {
+        Self {
+            freq,
+            q,
+            gain_db,
+            decay_ms,
+        }
+    }
+}
+
+/// Synthesise an IR from modal data.
+///
+/// `noise` blends in a noise-excited broadband excitation (`0..1`), which is
+/// what makes the response sound like a *moving* cone rather than a synth.
+pub fn modal_ir(modes: &[Mode], len: usize, sr: f32, seed: u32, noise: f32, out: &mut [f32]) {
+    out.iter_mut().take(len).for_each(|v| *v = 0.0);
+    if len == 0 || sr <= 0.0 {
+        return;
+    }
+    let mut rng = Rng::new(seed);
+    for m in modes {
+        let f = m.freq.clamp(10.0, sr * 0.48);
+        let q = m.q.max(0.1);
+        let decay_s = if m.decay_ms > 0.0 {
+            m.decay_ms * 0.001
+        } else {
+            (q / (core::f32::consts::PI * f)).clamp(0.002, 0.6)
+        };
+        let amp = super::math::db_to_gain(m.gain_db);
+        let phase = rng.next_f32() * core::f32::consts::TAU;
+        let w = 2.0 * core::f32::consts::PI * f / sr;
+        let mut env = 1.0f32;
+        let decay_per_sample = (-1.0 / (decay_s * sr)).exp();
+        for (n, o) in out.iter_mut().take(len).enumerate() {
+            let s = (w * n as f32 + phase).sin() * env * amp;
+            *o += s;
+            env *= decay_per_sample;
+        }
+    }
+    if noise > 0.0 {
+        let mut nz = Noise::new(seed ^ 0x51ED_270B);
+        let mut lp = 0.0f32;
+        let mut hp = 0.0f32;
+        let mut prev = 0.0f32;
+        let k = noise;
+        for (n, o) in out.iter_mut().take(len).enumerate() {
+            let w = nz.white();
+            lp = lp * 0.82 + w * 0.18;
+            hp = 0.94 * (hp + lp - prev);
+            prev = lp;
+            let click_env = if n < 48 { 1.0 } else { 0.0 };
+            // The noise component decays with the cone, so the IR tail stays tight.
+            let env = (-3.5 * n as f32 / len as f32).exp();
+            *o += (lp * 0.5 + hp * 0.35) * k * env + w * click_env * k * 0.4;
+        }
+    }
+    // Short fade-out so the IR never clicks at its end.
+    let fade = (len / 8).max(1);
+    for i in 0..fade {
+        let g = i as f32 / fade as f32;
+        out[len - 1 - i] *= g;
+    }
+}
+
+/// Add a cluster of early reflections.
+pub fn add_early_reflections(ir: &mut [f32], sr: f32, seed: u32, amount: f32, spread_ms: f32) {
+    if amount <= 0.0 || ir.len() < 64 {
+        return;
+    }
+    let mut rng = Rng::new(seed);
+    let count = 14;
+    let max_delay = (sr * spread_ms * 0.001) as usize;
+    for _ in 0..count {
+        let d = (rng.next_f32() * max_delay as f32) as usize + 1;
+        if d >= ir.len() {
+            continue;
+        }
+        let g = (0.2 + rng.next_f32() * 0.55) * amount * (1.0 - d as f32 / max_delay as f32);
+        let sign = if rng.next_f32() > 0.5 { 1.0 } else { -1.0 };
+        for k in d..ir.len() {
+            ir[k] += ir[k - d] * g * sign;
+        }
+    }
+}
+
+/// Apply a smooth spectral tilt to an IR (positive = brighter).
+pub fn tilt(ir: &mut [f32], sr: f32, tilt_db: f32) {
+    if tilt_db.abs() < 1e-3 {
+        return;
+    }
+    let mut lp = 0.0f32;
+    let k = super::math::one_pole_coef(0.0002, sr);
+    let g = super::math::db_to_gain(tilt_db);
+    for v in ir.iter_mut() {
+        lp = lp * k + *v * (1.0 - k);
+        *v = lp + (*v - lp) * g;
+    }
+}
+
+/// Windowed-sinc low pass applied directly to an IR.
+pub fn brickwall_lowpass(len: usize, cutoff: f32, sr: f32, taps: usize) -> Vec<f32> {
+    let n = taps.max(9) | 1;
+    let c = (n - 1) / 2;
+    let fc = (cutoff / sr).clamp(0.001, 0.49);
+    let mut h: Vec<f32> = (0..n)
+        .map(|j| {
+            let x = (j as f32 - c as f32) * 2.0 * fc;
+            2.0 * fc * super::math::sinc(x) * blackman(j, n)
+        })
+        .collect();
+    let sum: f32 = h.iter().sum();
+    if sum.abs() > 1e-9 {
+        h.iter_mut().for_each(|v| *v /= sum);
+    }
+    let _ = len;
+    h
+}
+
+/// Peak-normalise an IR.
+pub fn normalize(ir: &mut [f32], peak: f32) {
+    let p = ir.iter().fold(0.0f32, |a, b| a.max(b.abs()));
+    if p > 1e-9 {
+        let g = peak / p;
+        ir.iter_mut().for_each(|v| *v *= g);
+    }
+}
+
+/// Remove the DC component of an IR.
+pub fn remove_dc(ir: &mut [f32]) {
+    if ir.is_empty() {
+        return;
+    }
+    let mean = ir.iter().sum::<f32>() / ir.len() as f32;
+    ir.iter_mut().for_each(|v| *v -= mean);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::dsp::conv::{convolve, Convolver};
+
+    #[test]
+    fn modal_ir_is_finite_and_decays() {
+        let modes = [Mode::new(110.0, 1.2, 0.0, 60.0), Mode::new(820.0, 2.0, -3.0, 30.0)];
+        let mut ir = vec![0.0f32; 2048];
+        modal_ir(&modes, 2048, 48_000.0, 7, 0.3, &mut ir);
+        assert!(ir.iter().all(|v| v.is_finite()));
+        let head: f32 = ir[0..128].iter().map(|v| v.abs()).sum();
+        let tail: f32 = ir[1800..].iter().map(|v| v.abs()).sum();
+        assert!(head > tail * 1.5, "head {head} tail {tail}");
+    }
+
+    #[test]
+    fn ir_normalises_to_requested_peak() {
+        let modes = [Mode::new(200.0, 1.0, 0.0, 40.0)];
+        let mut ir = vec![0.0f32; 512];
+        modal_ir(&modes, 512, 48_000.0, 3, 0.0, &mut ir);
+        normalize(&mut ir, 0.9);
+        let p = ir.iter().fold(0.0f32, |a, b| a.max(b.abs()));
+        assert!((p - 0.9).abs() < 1e-4);
+    }
+
+    #[test]
+    fn convolution_with_ir_works() {
+        let modes = [Mode::new(150.0, 1.0, 0.0, 30.0)];
+        let mut ir = vec![0.0f32; 256];
+        modal_ir(&modes, 256, 48_000.0, 11, 0.0, &mut ir);
+        normalize(&mut ir, 0.5);
+        let input: Vec<f32> = (0..128).map(|i| (i as f32 * 0.1).sin()).collect();
+        let want = convolve(&input, &ir);
+        let mut c = Convolver::new(128, 256);
+        c.set_ir(&ir);
+        let mut got = input.clone();
+        c.process(&mut got);
+        for i in 0..128 {
+            assert!((got[i] - want[i]).abs() < 1e-4);
+        }
+    }
+}
