@@ -1,89 +1,253 @@
 # AmpForge
 
-A complete guitar amplifier and effects plug-in for Linux, Windows and macOS:
-a VST3 that runs a tube-amp engine with 21 amp models, 12 cabinets, 18 drive
-pedals, 10 modulation units, 6 delays, 6 reverbs, dynamics, EQ, tape and a
-mastering stage — **153 parameters, 100% Rust, zero dependencies**.
+A complete, from-scratch guitar amplifier and effects plug-in for Linux, macOS
+and Windows. AmpForge is a VST3 that runs a valve-amp engine with **21 amp
+voicings, 12 cabinets, 18 drive pedals, 10 modulation units, 6 delays, 6
+reverbs, dynamics, EQ, tape and a mastering stage** — **153 automatable
+parameters and 123 factory presets**, all in **pure Rust with zero
+dependencies**.
 
-No C++ SDK, no bindings crate, no external DSP library. The VST3 binary
-interface itself is written by hand from the public `pluginterfaces` headers,
-and every DSP block — from the noise gate to the plate reverb — is implemented
-in this repository.
+No C++ SDK, no bindings crate, no external DSP library, no sampled impulse
+responses. The VST3 binary interface is written by hand from the public
+`pluginterfaces` headers, and every DSP block — from the noise gate to the
+shimmer reverb — is implemented in this repository.
 
 ```
-amp-core   the engine: params, DSP primitives, amp/cab/FX modules, presets
+amp-core   the engine: parameters, DSP primitives, amp/cab/FX modules, presets
 amp-vst3   the VST3 module: hand-written COM ABI, factory, processor, controller
 amp-cli    offline renderer, preset browser, parameter dump
 ```
 
-## Build
+## What's inside
+
+### Amplifiers
+
+- **21 voicings** with their own preamp gain structure, tone stack, power-amp
+  behaviour and level matching: Twin Reverb, Deluxe Reverb, Tweed Bassman,
+  Plexi 100, JCM 800, JVM 410, AC30 Top Boost, AC15, Dual Rectifier, Mark V,
+  5150, Rockerverb, Soldano SLO, Dumble ODS, Hiwatt DR103, Bogner XTC,
+  Diezel VH4, Friedman BE, Matchless DC30, Jazz Chorus and JTM 45.
+- **4 channels** (Clean, Crunch, Lead, Ultra), **5 valve families** (6L6, EL34,
+  EL84, KT88, 6V6), gain/bass/middle/treble/presence/depth/master, bright
+  switch, sag, bias, tightness and input boost.
+- **Two independent amp slots** with four routing modes: Single A, Single B,
+  Series A>B and Parallel A/B, with blend and phase control.
+
+### Cabinets and microphones
+
+- **12 cabinet models** and **8 microphone models**, two cab slots, continuous
+  mic position and distance, room amount, low/high cut, level, pan and phase.
+- Impulse responses are **synthesised at run time** from a modal model of the
+  speaker, box and cone, then shaped by the microphone transfer function. There
+  are no IR files to download, and mic position stays continuously variable.
+
+### Pedals and effects
+
+- **18 drive pedals**: Tube Screamer, SD-1, Klon Centaur, RAT, DS-1, OCD, Tube
+  Driver, Fuzz Face, Big Muff, Tone Bender, Super Fuzz, Octavia, HM-2, Metal
+  Zone, Treble Booster, Clean Boost, Germanium Fuzz and Timmy — each with
+  amount, tone, level, mix and character controls and anti-aliased clipping.
+- **10 modulation units**: chorus, flanger, phaser, tremolo, rotary, vibrato,
+  dimension, Uni-Vibe, ring modulator and auto-pan, with four LFO shapes,
+  tempo sync, feedback and stereo spread.
+- **6 delays** (digital, analog, tape, ping-pong, dual and filtered) with tempo
+  sync, modulation, tone and stereo width.
+- **6 reverbs** (plate, spring, hall, room, chamber and shimmer) with size,
+  decay, damping, pre-delay, diffusion, modulation and width.
+- Noise gate with sidechain high-pass, four-model compressor (VCA, FET, opto,
+  tube), four wah models with pedal/auto/envelope modes, 3-band EQ plus
+  high-pass and low-pass, and a tape saturator.
+- Master section with stereo width, mono-below filter, dry/wet, look-ahead
+  limiter with inter-sample peak detection, and a post-limiter output trim.
+
+## Requirements
+
+- Rust **1.75 or newer**, edition 2021.
+- A VST3 host (any DAW or a VST3 host such as REAPER, Bitwig, Cubase, Studio
+  One, Ardour, Carla…).
+- Linux x86_64 is the tested build target. The engine, ABI and build script are
+  platform-neutral; macOS and Windows bundle layouts are documented in
+  [docs/BUILDING.md](docs/BUILDING.md).
+
+## Build and install
 
 ```bash
-cargo build --release          # workspace
-./scripts/build_bundle.sh      # -> dist/AmpForge.vst3
+cargo test --release            # engine and ABI tests
+./scripts/build_bundle.sh       # -> dist/AmpForge.vst3
+./scripts/install_linux.sh      # -> ~/.vst3/AmpForge.vst3
+```
+
+Manual install is a copy:
+
+```bash
 cp -r dist/AmpForge.vst3 ~/.vst3/
 ```
 
-There is nothing to install: the engine has no dependencies and builds with a
-stock Rust toolchain (edition 2021, rustc 1.75+).
+On macOS the VST3 folder is `~/Library/Audio/Plug-Ins/VST3/`; on Windows it is
+`C:\Program Files\Common Files\VST3\`. The plug-in has no installer, no
+background service and no network access.
 
-## Using it
+## Using it in a DAW
 
-The plug-in exposes every control as an automatable VST3 parameter, plus the
-factory programs through the host's program list, so it works in any VST3 host
-with no custom editor required. Parameter ids are stable and append-only.
+Insert AmpForge on a mono or stereo track. It exposes every control as a
+standard VST3 parameter, so any host can edit it through its generic panel —
+no custom editor is required. Parameters are grouped exactly as the signal
+flows:
 
-Offline:
+`Input → Gate → Wah → Comp → Drive A → Drive B → Amp A → Amp B → Routing →
+Cab A → Cab B → Modulation → Delay → Reverb → EQ → Tape → Output → Engine →
+MIDI`
 
-```bash
-ampforge presets                                  # browse the library
-ampforge info "Brown Sound"                       # inspect a preset
-ampforge render --preset "Brown Sound" in.wav out.wav
-ampforge tone out.wav --note 82 --preset "Doom Stack"   # synthesized pluck
-```
+The **123 factory presets** are available through the host's program list.
+Preset names are unique, and every preset is a sparse set of parameter values,
+so loading one never changes anything the host does not know about.
+
+Other host-facing behaviour:
+
+- **Automation** is supported for all 153 parameters. Parameter changes are
+  applied at block boundaries (the last point of each host queue), which keeps
+  the engine real-time safe and click-free.
+- **Latency** is reported through `IAudioProcessor::getLatencySamples` and
+  matches the oversampler exactly, so host delay compensation stays aligned.
+- **Tails** are reported as infinite: delay and reverb feedback can ring after
+  the input stops.
+- **MIDI mapping** is exposed through `IMidiMapping`: the current map sends
+  CC1 to Input Trim, CC7 to Amp A Gain, CC11 to Wah Position and CC74 to Amp A
+  Treble. Audio-rate MIDI notes are not processed — AmpForge is an insert
+  effect, not an instrument.
+- **Oversampling** runs the non-linear valve domain at 1×, 2×, 4× or 8× the
+  host rate (default 4×). Drop to 2× for lighter CPU use; the latency-matched
+  filters keep the track aligned when you switch.
+
+On the 2-core Linux VM used for development the offline renderer processes
+48 kHz audio at roughly **4–5× real time** with the default 4× oversampling. A
+modern desktop is considerably faster; use the 2× setting on constrained
+machines.
 
 ## Signal path
 
 ```
- input trim / HPF / LPF / phase
-   -> noise gate
-   -> wah (pedal, auto or envelope)
-   -> compressor (VCA / FET / opto / tube)
-   -> === oversampled valve domain (1x..8x) ===
-        drive A -> amp A -> cab A \
-        drive B -> amp B -> cab B / blend, series or parallel
-   -> modulation (chorus, flanger, phaser, tremolo, vibrato, rotary, ...)
-   -> delay (digital, analog, tape, ping-pong, dual, filtered)
-   -> reverb (plate, spring, hall, room, chamber, shimmer)
-   -> EQ (4-band + presence/depth)
-   -> tape / saturation
-   -> master (stereo width, output, look-ahead limiter)
+input trim → phase → input HP/LP
+  → noise gate (sidechain HP)
+  → wah (pedal / auto / envelope)
+  → compressor (VCA / FET / opto / tube)
+  → ╔══════════ oversampled valve domain (1×..8×) ══════════╗
+     drive A → amp A ─┐                    drive B → amp B ─┤
+                       └──────── routing / blend ───────────┘
+  → ╚══════════════════ down-sample (latency matched) ══════╝
+  → cab A / cab B (synthesised IR, mic, room)
+  → modulation → delay → reverb
+  → EQ (low shelf, mid peak, high shelf, HP/LP)
+  → tape saturator
+  → master (width, mono bass, look-ahead limiter, output trim)
 ```
 
-Latency is reported exactly (`IAudioProcessor::getLatencySamples`), test
-signals come out sample-aligned, and every oversampling factor is
-latency-matched so switching quality never shifts the track.
+## Command-line tool
 
-## Amp models
-
-Twin, Deluxe, AC30, Plexi, JTM 45, JCM 800, Silver Jubilee, Dual Rectifier,
-Mark V, 5150, Diezel VH4, Orange, Hiwatt, Matchless, Dumble, Bassman, Champ,
-SLO, Bogner, Friedman, Fender clean — each with its own preamp voicing, tone
-stack, sag and power-amp behaviour. Cabinets are synthesized from a parametric
-model (speaker, mic, position, distance, room) instead of sampled IRs, so they
-respond to every knob and cost no download.
-
-## Tests
+`ampforge` renders and inspects the same engine without a DAW:
 
 ```bash
-cargo test --release           # engine + ABI unit tests
-tools/abi_harness.cpp          # optional: loads the .so like a real host
+cargo run --release -p amp-cli -- presets
+cargo run --release -p amp-cli -- presets --category Metal
+cargo run --release -p amp-cli -- info "Recto Modern"
+cargo run --release -p amp-cli -- tone out.wav --note 82 --seconds 4 --preset "Recto Modern"
+cargo run --release -p amp-cli -- render --preset "Recto Modern" in.wav out.wav --gain -3
 ```
 
-The ABI harness is the only non-Rust file in the tree; it is a validation tool,
-not part of the plug-in, and is built against the official VST3 headers to
-prove the hand-written vtables, struct layouts and interface ids are correct.
+`tone` synthesises a Karplus–Strong pluck so you can audition presets with no
+input file. `render` reads a PCM WAV and writes 24-bit PCM WAV. Both print the
+peak, RMS and real-time factor.
+
+## Project layout
+
+```
+amp-core/
+  src/amp.rs          valve preamp, tone stack, power amp, 21 voicings
+  src/cab.rs          cabinet/mic/room model, runtime IR synthesis
+  src/drive.rs        18 pedal circuits with anti-aliased clipping
+  src/modfx.rs        chorus, flanger, phaser, tremolo, rotary, …
+  src/timefx.rs       six delay engines with tempo sync
+  src/reverb.rs       plate, spring, hall, room, chamber, shimmer
+  src/dynfx.rs        gate, four compressors, tape saturator
+  src/eqfx.rs         3-band EQ plus HP/LP, four wah models
+  src/master.rs       width, mono bass, look-ahead limiter, output trim
+  src/dsp/            filters, saturation, oversampling, convolution, WAV
+  src/preset/         six preset banks, 123 sounds
+amp-vst3/
+  src/abi.rs          hand-written VST3 structs, IIDs and vtables
+  src/processor.rs    IComponent + IAudioProcessor + unit info + MIDI mapping
+  src/controller.rs   IEditController + program list + connection point
+  src/factory.rs      IPluginFactory3, class ids, module entry points
+  src/stream.rs       versioned component/controller state
+amp-cli/src/main.rs   offline renderer and preset browser
+tools/abi_harness.cpp  optional ABI conformance harness (validation only)
+scripts/              bundle builder and installers
+docs/                 architecture, preset catalogue, build guide
+```
+
+## Tests and validation
+
+```bash
+cargo test --release
+```
+
+The workspace suite currently runs **195 tests** — 164 engine unit tests, 6
+engine integration tests and 25 VST3/ABI tests — covering DSP behaviour, the
+full chain at several sample rates and block sizes, preset integrity,
+parameter ranges, bus layouts, state round-trips, live controller→processor
+edits and a complete host load.
+
+The additional C++ harness loads the built `.so` exactly as a host does and
+checks the ABI against the official VST3 headers. It is a development
+validation tool, **not part of the plug-in** (the plug-in itself contains no
+C++). With the VST3 SDK headers available:
+
+```bash
+g++ -std=c++17 -O2 -I"$VST3_SDK" tools/abi_harness.cpp -o /tmp/abi_harness -ldl
+/tmp/abi_harness dist/AmpForge.vst3/Contents/x86_64-linux/AmpForge.so
+# 104 passed, 0 failed
+```
+
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design,
+[docs/PRESETS.md](docs/PRESETS.md) for the full preset catalogue and
+[docs/BUILDING.md](docs/BUILDING.md) for packaging and release steps.
+
+## Design principles
+
+- **From scratch.** Every filter, oscillator, valve stage, delay line and
+  reverb topology is implemented here. No copied DSP, no generated wavetables,
+  no sampled content.
+- **No dependencies.** The workspace has no third-party crates at all. The
+  VST3 ABI is transcribed by hand and verified against the real headers, not
+  linked through a binding.
+- **Real-time first.** `prepare` may allocate; `process` never allocates,
+  locks or panics. Parameters travel through a lock-free shared block and the
+  audio thread reads one coherent snapshot per block.
+- **One engine, two front ends.** The VST3 and the CLI drive the same
+  `amp-core::Engine`, so an offline render is the same signal path the DAW
+  hears.
+
+## Limitations
+
+- No custom graphical editor: the plug-in relies on the host's generic
+  parameter panel.
+- VST3 only. There is no AU, AAX, CLAP or standalone application.
+- Cabinets are synthesised; loading external IR files is not implemented.
+- The build script assembles Linux, macOS and Windows bundle layouts, but only
+  the Linux build is exercised in this repository's test environment.
+- Presets are local factory programs; there is no cloud sync or preset store.
 
 ## Licence
 
-MIT.
+Dual-licensed under either of
+
+- Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE))
+- MIT license ([LICENSE-MIT](LICENSE-MIT))
+
+at your option.
+
+VST3 is a trademark of Steinberg Media Technologies GmbH. This project
+implements the public VST3 interface for compatibility and is not affiliated
+with, endorsed by or sponsored by Steinberg. Amplifier and pedal names are used
+only to describe modelled voicings; all product names remain the property of
+their respective owners.

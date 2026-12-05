@@ -117,6 +117,9 @@ pub const K_PARAM_VALUES_CHANGED: i32 = 1 << 2;
 /// `PClassInfo::kManyInstances`
 pub const K_MANY_INSTANCES: i32 = 0x7FFF_FFFF;
 
+/// `IoModes::kSimple`
+pub const K_IO_SIMPLE: i32 = 0;
+
 /// `kNoParentUnitId`
 pub const K_NO_PARENT_UNIT: i32 = -1;
 /// `kNoProgramListId`
@@ -678,6 +681,8 @@ pub struct EditControllerVtbl {
     pub set_param_normalized: unsafe extern "system" fn(*mut c_void, ParamId, ParamValue) -> TResult,
     /// Set the host's edit handler.
     pub set_component_handler: unsafe extern "system" fn(*mut c_void, *mut c_void) -> TResult,
+    /// Create an editor view (null when the plug-in has no custom GUI).
+    pub create_view: unsafe extern "system" fn(*mut c_void, *const u8) -> *mut c_void,
 }
 
 /// `IUnitInfo`
@@ -996,7 +1001,7 @@ mod tests {
         // FUnknown(3) + IAudioProcessor(8) = 11.
         assert_eq!(size_of::<AudioProcessorVtbl>(), 11 * size_of::<*const c_void>());
         // FUnknown(3) + IPluginBase(2) + IEditController(12) = 17.
-        assert_eq!(size_of::<EditControllerVtbl>(), 17 * size_of::<*const c_void>());
+        assert_eq!(size_of::<EditControllerVtbl>(), 18 * size_of::<*const c_void>());
         // FUnknown(3) + IUnitInfo(12) = 15.
         assert_eq!(size_of::<UnitInfoVtbl>(), 15 * size_of::<*const c_void>());
         // FUnknown(3) + IProgramListData(3) = 6.

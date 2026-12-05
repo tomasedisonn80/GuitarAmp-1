@@ -18,6 +18,7 @@ use amp_core::params::{self, Params};
 use crate::abi::*;
 use crate::programs;
 use crate::shared::{self, Shared};
+use crate::stream;
 
 /// Maximum block we hand to the engine at once (it chunks larger blocks).
 const MAX_CHUNK: usize = 4096;
@@ -40,8 +41,10 @@ pub struct ProcInner {
     pub processing: bool,
     /// Host activated the component.
     pub active: bool,
-    /// Input/output channel count (1 or 2).
-    pub channels: usize,
+    /// Current input channel count (1 or 2).
+    pub in_channels: usize,
+    /// Current output channel count (1 or 2).
+    pub out_channels: usize,
     /// Reported latency.
     pub latency: u32,
     /// Tempo in BPM.
@@ -66,7 +69,8 @@ impl ProcInner {
             max_block: 0,
             processing: false,
             active: false,
-            channels: 2,
+            in_channels: 2,
+            out_channels: 2,
             latency: 0,
             tempo: 120.0,
             peer: AtomicPtr::new(ptr::null_mut()),
@@ -181,7 +185,7 @@ unsafe fn query_any(this: *mut c_void, iid: *const TUID, out: *mut *mut c_void) 
     };
     // The address of the vtable slot *is* the interface pointer.
     *out = target;
-    (*(base as *mut Processor)).refs.fetch_add(1, Ordering::Relaxed);
+    (*base).refs.fetch_add(1, Ordering::Relaxed);
     K_RESULT_OK
 }
 
@@ -232,8 +236,14 @@ unsafe extern "system" fn c_get_controller_class_id(
     K_RESULT_OK
 }
 
-unsafe extern "system" fn c_set_io_mode(_this: *mut c_void, _mode: i32) -> TResult {
-    K_RESULT_NOT_IMPLEMENTED
+unsafe extern "system" fn c_set_io_mode(_this: *mut c_void, mode: i32) -> TResult {
+    // Simple mode is the default a host asks for; only advanced/offline modes
+    // are optional and may be refused.
+    if mode == K_IO_SIMPLE {
+        K_RESULT_OK
+    } else {
+        K_RESULT_NOT_IMPLEMENTED
+    }
 }
 
 unsafe extern "system" fn c_get_bus_count(_this: *mut c_void, media: i32, dir: i32) -> i32 {
@@ -261,7 +271,11 @@ unsafe extern "system" fn c_get_bus_info(
     let b = &mut *info;
     b.media_type = K_AUDIO;
     b.direction = dir;
-    b.channel_count = inner.channels as i32;
+    b.channel_count = if dir == K_INPUT {
+        inner.in_channels as i32
+    } else {
+        inner.out_channels as i32
+    };
     write_utf16(&mut b.name, if dir == K_INPUT { "Input" } else { "Output" });
     b.bus_type = K_MAIN;
     b.flags = K_DEFAULT_ACTIVE;
@@ -269,21 +283,30 @@ unsafe extern "system" fn c_get_bus_info(
 }
 
 unsafe extern "system" fn c_get_routing_info(
-    _this: *mut c_void,
+    this: *mut c_void,
     in_info: *mut RoutingInfo,
     out_info: *mut RoutingInfo,
 ) -> TResult {
+    let out_channels = inner_of(this).out_channels as i32;
+    let mut channel = 0i32;
     if !in_info.is_null() {
         let r = &mut *in_info;
         r.media_type = K_AUDIO;
         r.bus_index = 0;
-        r.channel = 0;
+        channel = r.channel;
     }
     if !out_info.is_null() {
         let r = &mut *out_info;
         r.media_type = K_AUDIO;
         r.bus_index = 0;
-        r.channel = 0;
+        // A stereo effect maps input channel n to output channel n; -1 (all
+        // channels) stays -1, and a channel beyond the output width folds to
+        // the last one.
+        r.channel = if channel < 0 {
+            -1
+        } else {
+            channel.min(out_channels.saturating_sub(1))
+        };
     }
     K_RESULT_OK
 }
@@ -319,6 +342,8 @@ unsafe extern "system" fn c_set_state(this: *mut c_void, stream: *mut c_void) ->
     }
     if shared::load_state(&inner.shared, stream) {
         inner.generation = 0;
+        // Old delay/reverb tails must not leak into the newly loaded preset.
+        inner.engine.reset();
         K_RESULT_OK
     } else {
         K_RESULT_FALSE
@@ -353,13 +378,16 @@ unsafe extern "system" fn a_set_bus_arrangements(
     }
     let i = *inputs;
     let o = *outputs;
-    let ok = match (i, o) {
-        (K_SPEAKER_ARR_MONO, K_SPEAKER_ARR_MONO) => 1,
-        (K_SPEAKER_ARR_MONO, K_SPEAKER_ARR_STEREO) => 2,
-        (K_SPEAKER_ARR_STEREO, K_SPEAKER_ARR_STEREO) => 2,
+    let (cin, cout) = match (i, o) {
+        (K_SPEAKER_ARR_MONO, K_SPEAKER_ARR_MONO) => (1, 1),
+        (K_SPEAKER_ARR_MONO, K_SPEAKER_ARR_STEREO) => (1, 2),
+        (K_SPEAKER_ARR_STEREO, K_SPEAKER_ARR_STEREO) => (2, 2),
+        (K_SPEAKER_ARR_STEREO, K_SPEAKER_ARR_MONO) => (2, 1),
         _ => return K_RESULT_FALSE,
     };
-    inner_of(this).channels = ok;
+    let inner = inner_of(this);
+    inner.in_channels = cin;
+    inner.out_channels = cout;
     K_RESULT_OK
 }
 
@@ -372,7 +400,12 @@ unsafe extern "system" fn a_get_bus_arrangement(
     if arr.is_null() || index != 0 || (dir != K_INPUT && dir != K_OUTPUT) {
         return K_RESULT_INVALID_ARGUMENT;
     }
-    let ch = inner_of(this).channels;
+    let inner = inner_of(this);
+    let ch = if dir == K_INPUT {
+        inner.in_channels
+    } else {
+        inner.out_channels
+    };
     *arr = if ch == 1 {
         K_SPEAKER_ARR_MONO
     } else {
@@ -390,7 +423,22 @@ unsafe extern "system" fn a_can_process_sample_size(_this: *mut c_void, size: i3
 }
 
 unsafe extern "system" fn a_get_latency_samples(this: *mut c_void) -> u32 {
-    inner_of(this).latency
+    let inner = inner_of(this);
+    // The controller can change oversampling between process calls. Pull the
+    // pending values in before answering so the host does not ask again (or
+    // worse, compensate with stale latency).
+    let gen = inner.shared.generation();
+    if gen != inner.generation {
+        inner.shared.snapshot(&mut inner.params);
+        inner.engine.set_params(&inner.params);
+        inner.generation = gen;
+        inner.latency = inner.engine.latency();
+        inner
+            .shared
+            .reported_latency
+            .store(inner.latency, Ordering::Relaxed);
+    }
+    inner.latency
 }
 
 unsafe extern "system" fn a_setup_processing(
@@ -401,7 +449,11 @@ unsafe extern "system" fn a_setup_processing(
         return K_RESULT_INVALID_ARGUMENT;
     }
     let s = &*setup;
-    if s.sample_rate < 1000.0 || s.sample_rate > 768_000.0 || s.max_samples_per_block <= 0 {
+    if s.symbolic_sample_size != K_SAMPLE_32
+        || s.sample_rate < 1000.0
+        || s.sample_rate > 768_000.0
+        || s.max_samples_per_block <= 0
+    {
         return K_RESULT_INVALID_ARGUMENT;
     }
     let inner = inner_of(this);
@@ -517,8 +569,14 @@ unsafe extern "system" fn a_process(this: *mut c_void, data: *mut ProcessData) -
     if d.num_inputs > 0 && !d.inputs.is_null() {
         let bus = &*d.inputs;
         if !bus.channel_buffers32.is_null() && bus.num_channels > 0 {
-            in_l = *bus.channel_buffers32 as *const f32;
-            if bus.num_channels > 1 {
+            // The host is allowed to leave the buffer contents undefined when
+            // a channel is flagged silent. Treat those channels as zeros
+            // instead of amplifying whatever happens to be in memory.
+            let all_silent = bus.silence_flags == u64::MAX;
+            if !all_silent && (bus.silence_flags & 1) == 0 {
+                in_l = *bus.channel_buffers32 as *const f32;
+            }
+            if bus.num_channels > 1 && !all_silent && (bus.silence_flags & 2) == 0 {
                 in_r = *bus.channel_buffers32.add(1) as *const f32;
             }
         }
@@ -587,7 +645,9 @@ unsafe extern "system" fn a_process(this: *mut c_void, data: *mut ProcessData) -
 // ---------------------------------------------------------------------------
 
 unsafe extern "system" fn pc_requirements(_this: *mut c_void) -> u32 {
-    K_NEED_TEMPO | K_NEED_PROJECT_TIME_MUSIC | K_NEED_BAR_POSITION
+    // Only tempo is used (delay/reverb sync). Asking for transport and bar
+    // position as well makes some hosts do needless work every block.
+    K_NEED_TEMPO
 }
 
 unsafe extern "system" fn pl_set_latency(
@@ -726,18 +786,31 @@ unsafe extern "system" fn u_get_unit_by_bus(
 unsafe extern "system" fn u_set_unit_program_data(
     this: *mut c_void,
     list: i32,
-    _index: i32,
-    stream: *mut c_void,
+    index: i32,
+    stream_ptr: *mut c_void,
 ) -> TResult {
     if list != programs::PROGRAM_LIST_ID {
         return K_RESULT_INVALID_ARGUMENT;
     }
     let inner = inner_of(this);
-    if stream.is_null() {
+    if stream_ptr.is_null() {
         return K_RESULT_INVALID_ARGUMENT;
     }
-    // Host may send a preset blob or a full state blob.
-    if shared::load_state(&inner.shared, stream) {
+    // Host may send a preset blob or a full state blob. The stream position is
+    // wherever the host left it, so rewind before parsing.
+    if !stream::seek(stream_ptr, 0, stream::K_SEEK_SET) {
+        return K_RESULT_FALSE;
+    }
+    let bytes = stream::read_to_end(stream_ptr, 64 * 1024);
+    if let Some((_name, p)) = shared::parse_preset_text(&bytes) {
+        inner.shared.store_all(&p);
+        inner.shared.program.store(index, Ordering::Relaxed);
+        inner.generation = 0;
+        return K_RESULT_OK;
+    }
+    if stream::seek(stream_ptr, 0, stream::K_SEEK_SET)
+        && shared::load_state(&inner.shared, stream_ptr)
+    {
         inner.generation = 0;
         return K_RESULT_OK;
     }
@@ -989,6 +1062,7 @@ mod tests {
             assert!(outl.iter().all(|v| v.abs() < 1e-6), "start-up click: {:?}", &outl[..4]);
 
             // A guitar-ish input must produce a finite, audible signal.
+            (*data.inputs).silence_flags = 0; // the buffer is real audio now
             for i in 0..128 {
                 inl[i] = (i as f32 * 0.2).sin() * 0.3;
                 inr[i] = inl[i];
@@ -1004,6 +1078,169 @@ mod tests {
             // Latency is reported and matches the engine.
             let lat = ((*avtbl).get_latency_samples)(audio);
             assert_eq!(lat, inner_of(this).engine.latency());
+
+            drop(Box::from_raw(p));
+        }
+    }
+
+    #[test]
+    fn silent_input_flags_are_honoured() {
+        let shared = Arc::new(Shared::new());
+        let p = Processor::new(shared);
+        unsafe {
+            let this = p as *mut c_void;
+            let mut setup = ProcessSetup {
+                process_mode: K_REALTIME,
+                symbolic_sample_size: K_SAMPLE_32,
+                max_samples_per_block: 512,
+                sample_rate: 48_000.0,
+            };
+            assert_eq!(a_setup_processing(this, &mut setup), K_RESULT_OK);
+            assert_eq!(a_set_processing(this, 1), K_RESULT_OK);
+
+            // Garbage that must not be amplified: the bus claims silence.
+            let mut inl = vec![0.7f32; 256];
+            let mut inr = vec![-0.7f32; 256];
+            let mut outl = vec![0.0f32; 256];
+            let mut outr = vec![0.0f32; 256];
+            let mut in_ptrs = [inl.as_mut_ptr(), inr.as_mut_ptr()];
+            let mut out_ptrs = [outl.as_mut_ptr(), outr.as_mut_ptr()];
+            let mut in_bus = AudioBusBuffers {
+                num_channels: 2,
+                silence_flags: u64::MAX,
+                channel_buffers32: in_ptrs.as_mut_ptr(),
+            };
+            let mut out_bus = AudioBusBuffers {
+                num_channels: 2,
+                silence_flags: 0,
+                channel_buffers32: out_ptrs.as_mut_ptr(),
+            };
+            let mut data = ProcessData {
+                process_mode: K_REALTIME,
+                symbolic_sample_size: K_SAMPLE_32,
+                num_samples: 256,
+                num_inputs: 1,
+                num_outputs: 1,
+                inputs: &mut in_bus,
+                outputs: &mut out_bus,
+                input_parameter_changes: ptr::null_mut(),
+                output_parameter_changes: ptr::null_mut(),
+                input_events: ptr::null_mut(),
+                output_events: ptr::null_mut(),
+                process_context: ptr::null_mut(),
+            };
+            assert_eq!(a_process(this, &mut data), K_RESULT_OK);
+            let peak = outl
+                .iter()
+                .chain(outr.iter())
+                .fold(0.0f32, |a, b| a.max(b.abs()));
+            assert!(peak < 1e-6, "silent input leaked {peak}");
+            drop(Box::from_raw(p));
+        }
+    }
+
+    #[test]
+    fn setup_rejects_unsupported_sample_formats() {
+        let p = Processor::new(Arc::new(Shared::new()));
+        unsafe {
+            let this = p as *mut c_void;
+            let mut setup = ProcessSetup {
+                process_mode: K_REALTIME,
+                symbolic_sample_size: K_SAMPLE_32,
+                max_samples_per_block: 512,
+                sample_rate: 48_000.0,
+            };
+            assert_eq!(a_setup_processing(this, &mut setup), K_RESULT_OK);
+            setup.symbolic_sample_size = 1; // kSample64
+            assert_eq!(a_setup_processing(this, &mut setup), K_RESULT_INVALID_ARGUMENT);
+            drop(Box::from_raw(p));
+        }
+    }
+
+    #[test]
+    fn simple_io_mode_is_accepted() {
+        let p = Processor::new(Arc::new(Shared::new()));
+        unsafe {
+            let this = p as *mut c_void;
+            assert_eq!(c_set_io_mode(this, K_IO_SIMPLE), K_RESULT_OK);
+            assert_eq!(c_set_io_mode(this, 1), K_RESULT_NOT_IMPLEMENTED);
+            drop(Box::from_raw(p));
+        }
+    }
+
+    #[test]
+    fn mono_and_stereo_arrangements_are_reported_per_direction() {
+        let shared = Arc::new(Shared::new());
+        let p = Processor::new(shared);
+        unsafe {
+            let this = p as *mut c_void;
+            let mut audio: *mut c_void = ptr::null_mut();
+            assert_eq!(
+                obj_query(this, &IID_IAUDIOPROCESSOR as *const TUID, &mut audio),
+                K_RESULT_OK
+            );
+            let avtbl = *(audio as *mut *const AudioProcessorVtbl);
+
+            let mut ins = [K_SPEAKER_ARR_MONO];
+            let mut outs = [K_SPEAKER_ARR_STEREO];
+            assert_eq!(
+                ((*avtbl).set_bus_arrangements)(audio, ins.as_mut_ptr(), 1, outs.as_mut_ptr(), 1),
+                K_RESULT_OK
+            );
+
+            let mut in_arr = 0u64;
+            let mut out_arr = 0u64;
+            assert_eq!(((*avtbl).get_bus_arrangement)(audio, K_INPUT, 0, &mut in_arr), K_RESULT_OK);
+            assert_eq!(
+                ((*avtbl).get_bus_arrangement)(audio, K_OUTPUT, 0, &mut out_arr),
+                K_RESULT_OK
+            );
+            assert_eq!(in_arr, K_SPEAKER_ARR_MONO);
+            assert_eq!(out_arr, K_SPEAKER_ARR_STEREO);
+
+            let mut bi = core::mem::zeroed::<BusInfo>();
+            assert_eq!(c_get_bus_info(this, K_AUDIO, K_INPUT, 0, &mut bi), K_RESULT_OK);
+            assert_eq!(bi.channel_count, 1, "mono input bus reported stereo");
+            let mut bo = core::mem::zeroed::<BusInfo>();
+            assert_eq!(c_get_bus_info(this, K_AUDIO, K_OUTPUT, 0, &mut bo), K_RESULT_OK);
+            assert_eq!(bo.channel_count, 2, "stereo output bus reported mono");
+
+            // Routing follows the channel, not always channel 0.
+            let mut ri = RoutingInfo {
+                media_type: K_AUDIO,
+                bus_index: 0,
+                channel: 1,
+            };
+            let mut ro = core::mem::zeroed::<RoutingInfo>();
+            assert_eq!(c_get_routing_info(this, &mut ri, &mut ro), K_RESULT_OK);
+            assert_eq!(ro.channel, 1);
+            assert_eq!(ro.bus_index, 0);
+
+            // Stereo in / mono out is accepted and reported consistently.
+            let mut st = [K_SPEAKER_ARR_STEREO];
+            let mut mo = [K_SPEAKER_ARR_MONO];
+            assert_eq!(
+                ((*avtbl).set_bus_arrangements)(audio, st.as_mut_ptr(), 1, mo.as_mut_ptr(), 1),
+                K_RESULT_OK
+            );
+            assert_eq!(
+                ((*avtbl).get_bus_arrangement)(audio, K_OUTPUT, 0, &mut out_arr),
+                K_RESULT_OK
+            );
+            assert_eq!(out_arr, K_SPEAKER_ARR_MONO);
+
+            // Quad is still refused.
+            let mut quad = [0x0Fu64];
+            assert_eq!(
+                ((*avtbl).set_bus_arrangements)(
+                    audio,
+                    quad.as_mut_ptr(),
+                    1,
+                    outs.as_mut_ptr(),
+                    1
+                ),
+                K_RESULT_FALSE
+            );
 
             drop(Box::from_raw(p));
         }

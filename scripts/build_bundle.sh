@@ -4,27 +4,75 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 PROFILE="${1:-release}"
-OUT="dist/AmpForge.vst3/Contents/x86_64-linux"
-ARCH="$(uname -m)"
+case "$PROFILE" in
+    release|debug) ;;
+    *) echo "usage: $0 [release|debug]" >&2; exit 2 ;;
+esac
+
+if ! command -v cargo >/dev/null 2>&1; then
+    echo "error: cargo not found; install Rust from https://rustup.rs" >&2
+    exit 1
+fi
 
 if [ "$PROFILE" = "debug" ]; then
     cargo build -p amp-vst3
-    SRC="target/debug/libampforge.so"
+    LIB_DIR="target/debug"
 else
     cargo build -p amp-vst3 --release
-    SRC="target/release/libampforge.so"
+    LIB_DIR="target/release"
 fi
 
-mkdir -p "$OUT"
-cp "$SRC" "$OUT/AmpForge.so"
-strip "$OUT/AmpForge.so" 2>/dev/null || true
+VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)"
+[ -n "$VERSION" ] || { echo "error: cannot read workspace version" >&2; exit 1; }
 
-# Optional metadata some hosts read before dlopen. CIDs are the ASCII class ids
-# of the processor and controller, hex encoded.
-cat > "dist/AmpForge.vst3/Contents/moduleinfo.json" <<'JSON'
+OS="$(uname -s)"
+ARCH="$(uname -m)"
+BUNDLE="dist/AmpForge.vst3"
+CONTENTS="$BUNDLE/Contents"
+
+rm -rf "$BUNDLE"
+mkdir -p "$CONTENTS"
+
+case "$OS" in
+    Linux)
+        case "$ARCH" in
+            x86_64)          BIN_DIR="$CONTENTS/x86_64-linux" ;;
+            aarch64|arm64)   BIN_DIR="$CONTENTS/aarch64-linux" ;;
+            *) echo "error: unsupported Linux architecture '$ARCH'" >&2; exit 1 ;;
+        esac
+        SRC="$LIB_DIR/libampforge.so"
+        DEST="$BIN_DIR/AmpForge.so"
+        ;;
+    Darwin)
+        BIN_DIR="$CONTENTS/MacOS"
+        SRC="$LIB_DIR/libampforge.dylib"
+        DEST="$BIN_DIR/AmpForge"
+        ;;
+    MINGW*|MSYS*|CYGWIN*)
+        BIN_DIR="$CONTENTS/x86_64-win"
+        SRC="$LIB_DIR/ampforge.dll"
+        DEST="$BIN_DIR/AmpForge.vst3"
+        ;;
+    *)
+        echo "error: unsupported operating system '$OS'" >&2
+        exit 1
+        ;;
+esac
+
+[ -f "$SRC" ] || { echo "error: expected library '$SRC' was not built" >&2; exit 1; }
+mkdir -p "$BIN_DIR"
+cp "$SRC" "$DEST"
+chmod 755 "$DEST"
+if command -v strip >/dev/null 2>&1 && [ "$PROFILE" = "release" ]; then
+    strip "$DEST" 2>/dev/null || true
+fi
+
+# Metadata read by hosts before they load the module. The class ids are the
+# 16-byte ASCII ids from factory.rs, hex encoded.
+cat > "$CONTENTS/moduleinfo.json" <<JSON
 {
   "Name": "AmpForge",
-  "Version": "1.0.0",
+  "Version": "$VERSION",
   "Factory Info": {
     "Vendor": "AmpForge Audio",
     "URL": "https://ampforge.audio",
@@ -36,22 +84,40 @@ cat > "dist/AmpForge.vst3/Contents/moduleinfo.json" <<'JSON'
       "Category": "Audio Module Class",
       "Name": "AmpForge",
       "Vendor": "AmpForge Audio",
-      "Version": "1.0.0",
-      "Sub Categories": ["Fx", "Distortion", "Guitar", "Amplifier"],
-      "Class Flags": 2
+      "Version": "$VERSION",
+      "Sub Categories": ["Fx", "Distortion"],
+      "Class Flags": 0
     },
     {
       "CID": "416D70466F7267654374726C30303031",
       "Category": "Component Controller Class",
       "Name": "AmpForge",
       "Vendor": "AmpForge Audio",
-      "Version": "1.0.0",
-      "Class Flags": 2
+      "Version": "$VERSION",
+      "Class Flags": 0
     }
   ]
 }
 JSON
 
-SIZE="$(du -h "$OUT/AmpForge.so" | cut -f1)"
-echo "built dist/AmpForge.vst3 ($ARCH, $PROFILE, $SIZE)"
-echo "install: cp -r dist/AmpForge.vst3 ~/.vst3/"
+# The bundle is only useful if the host can resolve the module entry points.
+if command -v nm >/dev/null 2>&1 && [[ "$OS" != MINGW* && "$OS" != MSYS* && "$OS" != CYGWIN* ]]; then
+    SYMBOLS="$(nm -D --defined-only "$DEST" 2>/dev/null || nm -gU "$DEST" 2>/dev/null || true)"
+    for sym in GetPluginFactory ModuleEntry ModuleExit InitDll ExitDll; do
+        if ! printf '%s\n' "$SYMBOLS" | grep -q " $sym$"; then
+            echo "error: '$DEST' does not export $sym" >&2
+            exit 1
+        fi
+    done
+fi
+
+for doc in README.md LICENSE-MIT LICENSE-APACHE; do
+    [ -f "$doc" ] && cp "$doc" "$CONTENTS/"
+done
+
+SIZE="$(du -h "$DEST" | cut -f1)"
+echo "built $BUNDLE ($OS $ARCH, $PROFILE, $SIZE)"
+case "$OS" in
+    Darwin) echo "install: ./scripts/install_macos.sh" ;;
+    *)      echo "install: ./scripts/install_linux.sh" ;;
+esac

@@ -3,9 +3,12 @@
 //!
 //! Live edits reach the audio processor through the connection point: when the
 //! host connects the two halves, the controller asks the processor for its
-//! parameter block over a private interface and writes straight into it. When
-//! the host does not connect, edits still go to the host as `performEdit`
-//! notifications, which hosts echo back to the processor as automation.
+//! parameter block over a private interface and writes straight into it. The
+//! plug-in ships no custom editor, so every edit originates in the host; the
+//! controller therefore never echoes `setParamNormalized` back through
+//! `IComponentHandler::performEdit` (the VST3 spec forbids it, and hosts that
+//! mirror automation would loop). A host that wants our controls uses its own
+//! generic editor, which talks to this controller directly.
 
 use core::ffi::c_void;
 use core::ptr;
@@ -73,17 +76,6 @@ impl CtrlInner {
     fn write_norm(&self, id: u32, n: f32) {
         let plain = params::to_plain(id, n.clamp(0.0, 1.0));
         self.write_plain(id, plain);
-    }
-
-    /// Tell the host a parameter moved.
-    fn notify(&self, id: ParamId, n: ParamValue) {
-        let h = self.handler.load(Ordering::Acquire);
-        if !h.is_null() {
-            unsafe {
-                let vt = *(h as *mut *const ComponentHandlerVtbl);
-                let _ = ((*vt).perform_edit)(h, id, n);
-            }
-        }
     }
 
     /// Ask the host to refresh parameter values / latency.
@@ -297,7 +289,7 @@ unsafe extern "system" fn e_get_parameter_info(
     p.id = id;
     write_utf16(&mut p.title, meta.name);
     write_utf16(&mut p.short_title, meta.name);
-    write_utf16(&mut p.units, params::unit(id));
+    write_utf16(&mut p.units, unit_label(id));
     p.step_count = params::step_count(id);
     p.default_normalized_value = params::to_normalized(id, meta.default) as f64;
     p.unit_id = programs::UNIT_ID;
@@ -318,7 +310,10 @@ unsafe extern "system" fn e_get_param_string_by_value(
     if string.is_null() || id as usize >= params::PARAM_COUNT {
         return K_RESULT_INVALID_ARGUMENT;
     }
-    let text = params::format(id, value as f32);
+    // VST3 hands this function a *normalised* value; format the plain value so
+    // the host shows "7.5" rather than "0.648".
+    let plain = params::to_plain(id, (value as f32).clamp(0.0, 1.0));
+    let text = params::format(id, plain);
     let dst = core::slice::from_raw_parts_mut(string, 128);
     write_utf16(dst, &text);
     K_RESULT_OK
@@ -336,7 +331,8 @@ unsafe extern "system" fn e_get_param_value_by_string(
     let text = read_utf16(string);
     match params::parse(id, &text) {
         Some(v) => {
-            *value = v as f64;
+            // ... and expects a normalised value back.
+            *value = params::to_normalized(id, v) as ParamValue;
             K_RESULT_OK
         }
         None => K_RESULT_FALSE,
@@ -383,7 +379,11 @@ unsafe extern "system" fn e_set_param_normalized(
     let inner = inner_of(this);
     let n = n.clamp(0.0, 1.0) as f32;
     inner.write_norm(id, n);
-    inner.notify(id, n as ParamValue);
+    // The VST3 spec is explicit: a controller must never echo a
+    // setParamNormalized() call back through IComponentHandler::performEdit().
+    // The value already reaches the processor through the shared block (or the
+    // host's own automation), and echoing would cause feedback loops with hosts
+    // that mirror automation back into the controller.
     // Oversampling changes the latency.
     if id == params::ENG_OS {
         inner.restart(K_LATENCY_CHANGED);
@@ -399,6 +399,11 @@ unsafe extern "system" fn e_set_component_handler(
     K_RESULT_OK
 }
 
+/// No custom GUI: return null so the host falls back to its generic editor.
+unsafe extern "system" fn e_create_view(_this: *mut c_void, _name: *const u8) -> *mut c_void {
+    ptr::null_mut()
+}
+
 // ---------------------------------------------------------------------------
 // IEditController2
 // ---------------------------------------------------------------------------
@@ -410,6 +415,18 @@ unsafe extern "system" fn e2_set_knob_mode(this: *mut c_void, mode: i32) -> TRes
 
 unsafe extern "system" fn e2_open(_this: *mut c_void, _only_about: TBool) -> TResult {
     K_RESULT_FALSE
+}
+
+/// VST3 wants a bare unit label ("dB"), while the engine's formatter returns a
+/// suffix with a leading space (" dB").
+fn unit_label(id: ParamId) -> &'static str {
+    match params::info(id).fmt {
+        params::Fmt::Db => "dB",
+        params::Fmt::Hz => "Hz",
+        params::Fmt::Ms => "ms",
+        params::Fmt::Pct => "%",
+        _ => "",
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -552,7 +569,11 @@ unsafe extern "system" fn cu_set_unit_program_data(
         inner.restart(K_PARAM_VALUES_CHANGED);
         return K_RESULT_OK;
     }
-    if shared::load_state(&inner.shared, stream_ptr) {
+    // Not a preset blob: rewind and try a full component state blob.
+    if stream::seek(stream_ptr, 0, stream::K_SEEK_SET)
+        && shared::load_state(&inner.shared, stream_ptr)
+    {
+        inner.restart(K_PARAM_VALUES_CHANGED);
         return K_RESULT_OK;
     }
     K_RESULT_FALSE
@@ -715,6 +736,7 @@ static CTRL_VTBL: EditControllerVtbl = EditControllerVtbl {
     get_param_normalized: e_get_param_normalized,
     set_param_normalized: e_set_param_normalized,
     set_component_handler: e_set_component_handler,
+    create_view: e_create_view,
 };
 
 static CTRL_UNIT_VTBL: UnitInfoVtbl = UnitInfoVtbl {
@@ -796,6 +818,65 @@ static CTRL_EDIT2_VTBL: EditController2Vtbl = EditController2Vtbl {
 mod tests {
     use super::*;
     use crate::processor::Processor;
+    use crate::stream::{self, MemoryStream};
+    use core::sync::atomic::AtomicU32;
+
+    static HOST_CALLS: AtomicU32 = AtomicU32::new(0);
+
+    #[repr(C)]
+    struct MockHost {
+        vtbl: *const ComponentHandlerVtbl,
+    }
+
+    unsafe extern "system" fn h_query(
+        this: *mut c_void,
+        _iid: *const TUID,
+        out: *mut *mut c_void,
+    ) -> TResult {
+        if out.is_null() {
+            return K_RESULT_INVALID_ARGUMENT;
+        }
+        *out = this;
+        K_RESULT_OK
+    }
+    unsafe extern "system" fn h_add_ref(_this: *mut c_void) -> u32 {
+        1
+    }
+    unsafe extern "system" fn h_release(_this: *mut c_void) -> u32 {
+        1
+    }
+    unsafe extern "system" fn h_begin(_this: *mut c_void, _id: ParamId) -> TResult {
+        HOST_CALLS.fetch_add(1, Ordering::Relaxed);
+        K_RESULT_OK
+    }
+    unsafe extern "system" fn h_perform(
+        _this: *mut c_void,
+        _id: ParamId,
+        _v: ParamValue,
+    ) -> TResult {
+        HOST_CALLS.fetch_add(1, Ordering::Relaxed);
+        K_RESULT_OK
+    }
+    unsafe extern "system" fn h_end(_this: *mut c_void, _id: ParamId) -> TResult {
+        HOST_CALLS.fetch_add(1, Ordering::Relaxed);
+        K_RESULT_OK
+    }
+    unsafe extern "system" fn h_restart(_this: *mut c_void, _flags: i32) -> TResult {
+        HOST_CALLS.fetch_add(1, Ordering::Relaxed);
+        K_RESULT_OK
+    }
+
+    static MOCK_HOST_VTBL: ComponentHandlerVtbl = ComponentHandlerVtbl {
+        base: FUnknownVtbl {
+            query_interface: h_query,
+            add_ref: h_add_ref,
+            release: h_release,
+        },
+        begin_edit: h_begin,
+        perform_edit: h_perform,
+        end_edit: h_end,
+        restart_component: h_restart,
+    };
 
     #[test]
     fn parameter_metadata_is_complete() {
@@ -831,22 +912,84 @@ mod tests {
         let c = Controller::new(shared);
         unsafe {
             let this = c as *mut c_void;
+            // VST3 passes and receives *normalised* values here.
+            let plain = 7.0f32;
+            let norm = params::to_normalized(params::AMP_A_GAIN, plain) as ParamValue;
             let mut buf = [0u16; 128];
             assert_eq!(
-                e_get_param_string_by_value(this, params::AMP_A_GAIN, 7.0, buf.as_mut_ptr()),
+                e_get_param_string_by_value(this, params::AMP_A_GAIN, norm, buf.as_mut_ptr()),
                 K_RESULT_OK
             );
             let text = read_utf16(buf.as_ptr());
             assert!(text.contains('7'), "formatted gain: {text}");
             let mut v: ParamValue = 0.0;
+            let mut wide: Vec<u16> = text.encode_utf16().collect();
+            wide.push(0); // host strings are NUL-terminated
             assert_eq!(
                 e_get_param_value_by_string(
                     this,
                     params::AMP_A_GAIN,
-                    read_utf16(buf.as_ptr()).encode_utf16().collect::<Vec<_>>().as_ptr(),
+                    wide.as_ptr(),
                     &mut v
                 ),
                 K_RESULT_OK
+            );
+            assert!(
+                (v - norm).abs() < 1e-3,
+                "normalised round trip {norm} -> {v} ({text})"
+            );
+
+            // A discrete parameter formats as its option name and parses back
+            // to the matching normalised index.
+            let choice = 3.0f32;
+            let cnorm = params::to_normalized(params::CAB_A_MODEL, choice) as ParamValue;
+            assert_eq!(
+                e_get_param_string_by_value(
+                    this,
+                    params::CAB_A_MODEL,
+                    cnorm,
+                    buf.as_mut_ptr()
+                ),
+                K_RESULT_OK
+            );
+            let ctext = read_utf16(buf.as_ptr());
+            assert!(
+                ctext.contains("4x12 Greenback"),
+                "choice formatted as {ctext}"
+            );
+            let mut cwide: Vec<u16> = ctext.encode_utf16().collect();
+            cwide.push(0);
+            assert_eq!(
+                e_get_param_value_by_string(
+                    this,
+                    params::CAB_A_MODEL,
+                    cwide.as_ptr(),
+                    &mut v
+                ),
+                K_RESULT_OK
+            );
+            assert!(
+                (v - cnorm).abs() < 1e-6,
+                "choice round trip {cnorm} -> {v} (text [{ctext}], plain {:?})",
+                params::parse(params::CAB_A_MODEL, &ctext)
+            );
+
+            // Units are a bare label, not the engine's " dB" suffix.
+            let mut info = core::mem::zeroed::<ParameterInfo>();
+            assert_eq!(
+                e_get_parameter_info(this, params::IN_TRIM as i32, &mut info),
+                K_RESULT_OK
+            );
+            assert_eq!(read_utf16(info.units.as_ptr()), "dB");
+            let mut cinfo = core::mem::zeroed::<ParameterInfo>();
+            assert_eq!(
+                e_get_parameter_info(this, params::CAB_A_MODEL as i32, &mut cinfo),
+                K_RESULT_OK
+            );
+            assert!(cinfo.flags & K_IS_LIST != 0, "choice is not marked as a list");
+            assert_eq!(
+                cinfo.step_count as usize,
+                params::lists::CAB_MODELS.len() - 1
             );
             drop(Box::from_raw(c));
         }
@@ -881,6 +1024,135 @@ mod tests {
             );
             drop(Box::from_raw(c));
             drop(Box::from_raw(p));
+        }
+    }
+
+    #[test]
+    fn editor_slot_exists_and_reports_no_custom_view() {
+        let c = Controller::new(Arc::new(Shared::new()));
+        unsafe {
+            let name = b"editor\0";
+            assert!(e_create_view(c as *mut c_void, name.as_ptr()).is_null());
+            // Also through the real vtable slot, where a host would call it.
+            let vt = *(c as *mut *const EditControllerVtbl);
+            assert!(((*vt).create_view)(c as *mut c_void, name.as_ptr()).is_null());
+            drop(Box::from_raw(c));
+        }
+    }
+
+    #[test]
+    fn set_param_normalized_never_echoes_to_the_host() {
+        // VST3 forbids passing setParamNormalized back via performEdit; doing so
+        // makes hosts that mirror automation loop forever.
+        HOST_CALLS.store(0, Ordering::Relaxed);
+        let c = Controller::new(Arc::new(Shared::new()));
+        let mut host = MockHost {
+            vtbl: &MOCK_HOST_VTBL,
+        };
+        unsafe {
+            assert_eq!(
+                e_set_component_handler(c as *mut c_void, &mut host as *mut _ as *mut c_void),
+                K_RESULT_OK
+            );
+            assert_eq!(
+                e_set_param_normalized(c as *mut c_void, params::AMP_A_GAIN, 0.63),
+                K_RESULT_OK
+            );
+            assert_eq!(
+                e_set_param_normalized(c as *mut c_void, params::CAB_A_MODEL, 0.25),
+                K_RESULT_OK
+            );
+            assert_eq!(
+                HOST_CALLS.load(Ordering::Relaxed),
+                0,
+                "controller echoed setParamNormalized to IComponentHandler"
+            );
+            // The value still lands in the parameter block.
+            assert!(
+                (e_get_param_normalized(c as *mut c_void, params::AMP_A_GAIN) - 0.63).abs()
+                    < 1e-6
+            );
+            drop(Box::from_raw(c));
+        }
+    }
+
+    #[test]
+    fn program_data_round_trips_through_the_interface() {
+        let shared = Arc::new(Shared::new());
+        let c = Controller::new(shared.clone());
+        unsafe {
+            let mut pl: *mut c_void = ptr::null_mut();
+            assert_eq!(
+                ctl_query(
+                    c as *mut c_void,
+                    &IID_IPROGRAMLISTDATA as *const TUID,
+                    &mut pl
+                ),
+                K_RESULT_OK
+            );
+            let vt = *(pl as *mut *const ProgramListDataVtbl);
+            assert_eq!(
+                ((*vt).program_data_supported)(pl, programs::PROGRAM_LIST_ID),
+                K_RESULT_TRUE
+            );
+            assert_eq!(
+                ((*vt).program_data_supported)(pl, 99),
+                K_RESULT_FALSE
+            );
+
+            let index = 5i32;
+            let mut s = MemoryStream::new();
+            assert_eq!(
+                ((*vt).get_program_data)(pl, programs::PROGRAM_LIST_ID, index, s.as_ptr()),
+                K_RESULT_OK
+            );
+            let bytes = s.bytes().to_vec();
+            assert!(bytes.starts_with(b"AFPRESET 1"), "bad preset payload");
+
+            assert!(stream::seek(s.as_ptr(), 0, stream::K_SEEK_SET));
+            assert_eq!(
+                ((*vt).set_program_data)(pl, programs::PROGRAM_LIST_ID, 0, s.as_ptr()),
+                K_RESULT_OK
+            );
+            let want = programs::at(index).unwrap().params();
+            assert_eq!(shared.get(params::AMP_A_MODEL), want.get(params::AMP_A_MODEL));
+            assert_eq!(shared.program.load(Ordering::Relaxed), 0);
+            drop(Box::from_raw(c));
+        }
+    }
+
+    #[test]
+    fn unit_program_data_accepts_a_state_blob() {
+        let src = Shared::new();
+        src.set(params::AMP_A_GAIN, 6.25);
+        let mut s = MemoryStream::new();
+        unsafe {
+            assert!(crate::shared::save_state(&src, s.as_ptr()));
+            assert!(stream::seek(s.as_ptr(), 0, stream::K_SEEK_SET));
+        }
+
+        let shared = Arc::new(Shared::new());
+        let c = Controller::new(shared.clone());
+        unsafe {
+            let mut unit: *mut c_void = ptr::null_mut();
+            assert_eq!(
+                ctl_query(c as *mut c_void, &IID_IUNITINFO as *const TUID, &mut unit),
+                K_RESULT_OK
+            );
+            let vt = *(unit as *mut *const UnitInfoVtbl);
+            // The blob is a state, not preset text; the implementation must
+            // rewind before parsing it.
+            assert_eq!(
+                ((*vt).set_unit_program_data)(
+                    unit,
+                    programs::PROGRAM_LIST_ID,
+                    2,
+                    s.as_ptr()
+                ),
+                K_RESULT_OK
+            );
+            assert!((shared.get(params::AMP_A_GAIN) - 6.25).abs() < 1e-5);
+            drop(Box::from_raw(c));
         }
     }
 }

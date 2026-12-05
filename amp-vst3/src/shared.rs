@@ -51,7 +51,7 @@ impl Shared {
             generation: AtomicU32::new(1),
             program: AtomicI32::new(-1),
             tempo: AtomicU32::new(120.0f32.to_bits()),
-            sample_rate: AtomicU32::new((amp_core::DEFAULT_SAMPLE_RATE as f32).to_bits()),
+            sample_rate: AtomicU32::new(amp_core::DEFAULT_SAMPLE_RATE.to_bits()),
             reported_latency: AtomicU32::new(0),
             latency_dirty: AtomicU32::new(0),
         }
@@ -70,7 +70,13 @@ impl Shared {
     }
 
     /// Store a plain value (clamped and snapped by the table).
+    ///
+    /// Non-finite input is ignored: a NaN that reached the audio thread would
+    /// poison every filter and delay in the chain.
     pub fn set(&self, id: u32, plain: f32) {
+        if !plain.is_finite() {
+            return;
+        }
         let v = params::snap(id, plain);
         self.values[id as usize].store(v.to_bits(), Ordering::Release);
         self.generation.fetch_add(1, Ordering::AcqRel);
@@ -176,12 +182,21 @@ pub unsafe fn load_state(shared: &Shared, stream_ptr: *mut c_void) -> bool {
     let Some(count) = stream::read_u32(stream_ptr) else {
         return false;
     };
+    // A corrupt count must not make us spin reading gigabytes.
+    if count == 0 || count > 4096 {
+        return false;
+    }
     let n = count.min(PARAM_COUNT as u32);
     for id in 0..n {
         match stream::read_u32(stream_ptr) {
             Some(bits) => {
                 let v = f32::from_bits(bits);
-                shared.values[id as usize].store(params::snap(id, v).to_bits(), Ordering::Release);
+                let v = if v.is_finite() {
+                    params::snap(id, v)
+                } else {
+                    params::info(id).default
+                };
+                shared.values[id as usize].store(v.to_bits(), Ordering::Release);
             }
             None => return false,
         }
@@ -192,15 +207,18 @@ pub unsafe fn load_state(shared: &Shared, stream_ptr: *mut c_void) -> bool {
             return false;
         }
     }
-    let _ = stream::read_u32(stream_ptr).and_then(|len| {
-        let mut name = vec![0u8; len.min(256) as usize];
-        if stream::read_exact(stream_ptr, &mut name) {
-            let s = String::from_utf8_lossy(&name).to_string();
-            let idx = amp_core::preset::presets().iter().position(|p| p.name == s);
-            shared.program.store(idx.map(|i| i as i32).unwrap_or(-1), Ordering::Relaxed);
-        }
-        Some(())
-    });
+    let Some(len) = stream::read_u32(stream_ptr) else {
+        return false;
+    };
+    let mut name = vec![0u8; len.min(256) as usize];
+    if !name.is_empty() && !stream::read_exact(stream_ptr, &mut name) {
+        return false;
+    }
+    let s = String::from_utf8_lossy(&name).to_string();
+    let idx = amp_core::preset::presets().iter().position(|p| p.name == s);
+    shared
+        .program
+        .store(idx.map(|i| i as i32).unwrap_or(-1), Ordering::Relaxed);
     shared.generation.fetch_add(1, Ordering::AcqRel);
     true
 }
@@ -285,6 +303,92 @@ mod tests {
         unsafe {
             assert!(!load_state(&shared, s.as_ptr()));
         }
+    }
+
+    #[test]
+    fn state_round_trips_every_parameter() {
+        let shared = Shared::new();
+        for id in 0..PARAM_COUNT as u32 {
+            let meta = params::info(id);
+            let mid = if meta.max > meta.min {
+                meta.min + (meta.max - meta.min) * 0.371
+            } else {
+                meta.min
+            };
+            shared.set(id, mid);
+        }
+        shared.program.store(7, Ordering::Relaxed);
+        let mut s = MemoryStream::new();
+        unsafe {
+            assert!(save_state(&shared, s.as_ptr()));
+            assert!(stream::seek(s.as_ptr(), 0, stream::K_SEEK_SET));
+        }
+        let back = Shared::new();
+        unsafe {
+            assert!(load_state(&back, s.as_ptr()));
+        }
+        for id in 0..PARAM_COUNT as u32 {
+            let want = params::snap(id, shared.get(id));
+            assert!(
+                (back.get(id) - want).abs() < 1e-5,
+                "param {id} ({}) {} != {}",
+                params::info(id).name,
+                back.get(id),
+                want
+            );
+        }
+        assert_eq!(back.program.load(Ordering::Relaxed), 7);
+    }
+
+    #[test]
+    fn rejects_truncated_and_corrupt_state() {
+        let shared = Shared::new();
+        let mut s = MemoryStream::new();
+        unsafe {
+            assert!(save_state(&shared, s.as_ptr()));
+        }
+        let bytes = s.bytes().to_vec();
+        assert!(bytes.len() > 32);
+        for cut in [0usize, 3, 4, 8, 12, 16, 24, bytes.len() - 1] {
+            let mut bad = MemoryStream::from_bytes(bytes[..cut].to_vec());
+            unsafe {
+                // Some truncated prefixes fail the magic/count check; all must
+                // be refused rather than half-applied.
+                assert!(!load_state(&Shared::new(), bad.as_ptr()), "accepted {cut} bytes");
+            }
+        }
+        // A future state version is refused.
+        let mut future = bytes.clone();
+        future[4..8].copy_from_slice(&(STATE_VERSION + 1).to_le_bytes());
+        let mut bad = MemoryStream::from_bytes(future);
+        unsafe {
+            assert!(!load_state(&Shared::new(), bad.as_ptr()));
+        }
+    }
+
+    #[test]
+    fn non_finite_values_are_refused() {
+        let s = Shared::new();
+        let before = s.get(params::AMP_A_GAIN);
+        s.set(params::AMP_A_GAIN, f32::NAN);
+        assert_eq!(s.get(params::AMP_A_GAIN), before);
+        s.set(params::AMP_A_GAIN, f32::INFINITY);
+        assert_eq!(s.get(params::AMP_A_GAIN), before);
+
+        // A NaN smuggled inside a state blob falls back to the default.
+        let mut stream = MemoryStream::new();
+        unsafe {
+            assert!(save_state(&s, stream.as_ptr()));
+        }
+        let mut bytes = stream.bytes().to_vec();
+        let id = params::AMP_A_GAIN as usize;
+        let off = 12 + id * 4;
+        bytes[off..off + 4].copy_from_slice(&f32::NAN.to_bits().to_le_bytes());
+        let mut bad = MemoryStream::from_bytes(bytes);
+        unsafe {
+            assert!(load_state(&s, bad.as_ptr()));
+        }
+        assert_eq!(s.get(params::AMP_A_GAIN), params::info(params::AMP_A_GAIN).default);
     }
 
     #[test]

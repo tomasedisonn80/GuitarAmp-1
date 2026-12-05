@@ -28,7 +28,9 @@ pub unsafe fn read_exact(stream: *mut c_void, out: &mut [u8]) -> bool {
         out.len() as i32,
         &mut got,
     );
-    r == K_RESULT_OK || (r == K_RESULT_TRUE && got as usize == out.len())
+    // A host stream reports success even for a short read; the byte count is
+    // the contract. Returning true here would let a truncated state load.
+    (r == K_RESULT_OK || r == K_RESULT_TRUE) && got as usize == out.len()
 }
 
 /// Write all bytes to the host stream.
@@ -44,7 +46,7 @@ pub unsafe fn write_all(stream: *mut c_void, data: &[u8]) -> bool {
         data.len() as i32,
         &mut put,
     );
-    r == K_RESULT_OK || put as usize == data.len()
+    (r == K_RESULT_OK || r == K_RESULT_TRUE) && put as usize == data.len()
 }
 
 /// Read up to `out.len()` bytes; returns how many were read.
@@ -252,15 +254,17 @@ unsafe extern "system" fn mem_write(
     let n = num_bytes.max(0) as usize;
     if n > 0 && !buffer.is_null() {
         let src = core::slice::from_raw_parts(buffer as *const u8, n);
-        if s.pos > s.data.len() {
+        let end = s.pos + n;
+        if end > s.data.len() {
+            // Truncate/zero-fill up to the write position, then append exactly
+            // the bytes being written. (extending by `n` from the old length
+            // would overshoot when the write starts inside the buffer.)
             s.data.resize(s.pos, 0);
-        }
-        if s.pos + n > s.data.len() {
             s.data.extend_from_slice(src);
         } else {
-            s.data[s.pos..s.pos + n].copy_from_slice(src);
+            s.data[s.pos..end].copy_from_slice(src);
         }
-        s.pos += n;
+        s.pos = end;
     }
     if !num_written.is_null() {
         *num_written = n as i32;
@@ -321,6 +325,35 @@ mod tests {
             assert!(seek(p, 0, K_SEEK_END));
             assert!(write_u32(p, 7));
             assert_eq!(s.bytes().len(), 15);
+        }
+    }
+
+    #[test]
+    fn short_reads_and_writes_are_reported() {
+        let mut s = MemoryStream::from_bytes(b"abc".to_vec());
+        unsafe {
+            let mut buf = [0u8; 5];
+            assert!(!read_exact(s.as_ptr(), &mut buf), "short read claimed success");
+            assert_eq!(&buf[..3], b"abc");
+        }
+        // A read-only host stream would report fewer bytes than requested.
+        let mut empty = MemoryStream::new();
+        unsafe {
+            let mut buf = [0u8; 4];
+            assert!(!read_exact(empty.as_ptr(), &mut buf));
+            assert!(write_all(empty.as_ptr(), b"hello"));
+            assert!(!read_exact(empty.as_ptr(), &mut buf));
+        }
+    }
+
+    #[test]
+    fn memory_stream_overwrites_across_the_end() {
+        let mut s = MemoryStream::from_bytes(b"abcdefghij".to_vec());
+        let p = s.as_ptr();
+        unsafe {
+            assert!(seek(p, 8, K_SEEK_SET));
+            assert!(write_all(p, b"XYZ"));
+            assert_eq!(s.bytes(), b"abcdefghXYZ");
         }
     }
 

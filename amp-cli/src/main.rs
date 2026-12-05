@@ -4,11 +4,12 @@
 //! and for measuring the engine (peak, RMS, clipping, render time).
 //!
 //! ```text
-//! ampforge presets                       list the factory presets
+//! ampforge presets [--category X] [--json]  list the factory presets
 //! ampforge params                        list every parameter with range/default
-//! ampforge info "British Crunch"         show one preset's values
-//! ampforge render --preset X in.wav out.wav
+//! ampforge info "British Crunch" [--json] show one preset's values
+//! ampforge render --preset X in.wav out.wav [--param "Drive A Amount=5"]
 //! ampforge tone out.wav --note 82        render a synthesized test pluck
+//! ampforge check                         render every preset and report levels
 //! ```
 
 use std::env;
@@ -17,8 +18,8 @@ use std::time::Instant;
 
 use amp_core::chain::{Engine, PrepareCtx};
 use amp_core::dsp::wav::{self, AudioFile, WavFormat};
-use amp_core::params;
-use amp_core::preset::{self, PresetCategory};
+use amp_core::params::{self, ParamId};
+use amp_core::preset::{self, Preset, PresetCategory};
 
 const BLOCK: usize = 512;
 
@@ -34,6 +35,7 @@ fn main() -> ExitCode {
         "info" => cmd_info(&args[1..]),
         "render" => cmd_render(&args[1..]),
         "tone" => cmd_tone(&args[1..]),
+        "check" => cmd_check(&args[1..]),
         "help" | "--help" | "-h" => {
             usage();
             Ok(())
@@ -53,44 +55,77 @@ fn usage() {
     println!(
         "ampforge {} — offline renderer for the AmpForge guitar engine\n\n\
          USAGE:\n  \
-         ampforge presets [--category <name>]     list factory presets\n  \
+         ampforge presets [--category <name>] [--json]   list factory presets\n  \
          ampforge params                          list parameters\n  \
-         ampforge info <preset>                   show a preset's settings\n  \
-         ampforge render --preset <name> <in.wav> <out.wav> [--gain <db>]\n  \
-         ampforge tone <out.wav> [--note 82] [--seconds 4] [--preset <name>]\n",
+         ampforge info <preset> [--json]          show a preset's settings\n  \
+         ampforge render --preset <name> <in.wav> <out.wav> [--gain <db>] [--param <name=value>]\n  \
+         ampforge tone <out.wav> [--note 82] [--seconds 4] [--preset <name>] [--param <name=value>]\n  \
+         ampforge check [--preset <name>]         render every preset and check levels\n",
         env!("CARGO_PKG_VERSION")
     );
 }
 
 fn cmd_presets(args: &[String]) -> Result<(), String> {
-    let filter = match args.iter().position(|a| a == "--category") {
-        Some(i) => {
-            let name = args.get(i + 1).ok_or("--category needs a value")?;
-            Some(
-                PresetCategory::all()
-                    .iter()
-                    .copied()
-                    .find(|c| c.name().eq_ignore_ascii_case(name))
-                    .ok_or_else(|| format!("unknown category '{name}'"))?,
-            )
-        }
-        None => None,
-    };
-    let mut current = None;
-    for p in preset::presets() {
-        if let Some(f) = filter {
-            if p.category != f {
-                continue;
+    let mut filter = None;
+    let mut json = false;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--category" | "-c" => {
+                let name = args.get(i + 1).ok_or("--category needs a value")?;
+                filter = Some(
+                    PresetCategory::all()
+                        .iter()
+                        .copied()
+                        .find(|c| c.name().eq_ignore_ascii_case(name))
+                        .ok_or_else(|| format!("unknown category '{name}'"))?,
+                );
+                i += 2;
             }
+            "--json" => {
+                json = true;
+                i += 1;
+            }
+            other => return Err(format!("unknown presets option '{other}'")),
         }
+    }
+    let shown: Vec<&Preset> = preset::presets()
+        .iter()
+        .filter(|p| filter.map_or(true, |f| p.category == f))
+        .collect();
+    if json {
+        let mut out = String::from("[");
+        for (i, p) in shown.iter().enumerate() {
+            if i > 0 {
+                out.push(',');
+            }
+            out.push_str(&format!(
+                "{{\"name\":\"{}\",\"category\":\"{}\",\"description\":\"{}\"}}",
+                json_escape(p.name),
+                json_escape(p.category.name()),
+                json_escape(p.description)
+            ));
+        }
+        out.push(']');
+        println!("{out}");
+        return Ok(());
+    }
+    let width = shown
+        .iter()
+        .map(|p| p.name.chars().count())
+        .max()
+        .unwrap_or(0)
+        .clamp(20, 34);
+    let mut current = None;
+    for p in &shown {
         if current != Some(p.category) {
             current = Some(p.category);
             println!("\n{}", p.category.name());
             println!("{}", "-".repeat(p.category.name().len()));
         }
-        println!("  {:<26} {}", p.name, p.description);
+        println!("  {:<width$} {}", p.name, p.description, width = width);
     }
-    println!("\n{} presets", preset::presets().len());
+    println!("\n{} presets", shown.len());
     Ok(())
 }
 
@@ -115,9 +150,43 @@ fn cmd_params() -> Result<(), String> {
 }
 
 fn cmd_info(args: &[String]) -> Result<(), String> {
-    let name = args.first().ok_or("usage: ampforge info <preset>")?;
+    let mut json = false;
+    let mut name: Option<&str> = None;
+    for a in args {
+        match a.as_str() {
+            "--json" => json = true,
+            other if name.is_none() => name = Some(other),
+            other => return Err(format!("unexpected argument '{other}'")),
+        }
+    }
+    let name = name.ok_or("usage: ampforge info <preset> [--json]")?;
     let preset = preset::find(name).ok_or_else(|| format!("no preset named '{name}'"))?;
     let p = preset.params();
+    if json {
+        let mut values = String::new();
+        for (i, (key, _)) in preset.values.iter().enumerate() {
+            let id = params::by_name(key)
+                .ok_or_else(|| format!("unknown parameter '{key}' in {}", preset.name))?;
+            if i > 0 {
+                values.push(',');
+            }
+            values.push_str(&format!(
+                "{{\"parameter\":\"{}\",\"value\":{},\"display\":\"{}\",\"group\":\"{}\"}}",
+                json_escape(key),
+                p.get(id),
+                json_escape(&params::format(id, p.get(id))),
+                json_escape(params::info(id).group)
+            ));
+        }
+        println!(
+            "{{\"name\":\"{}\",\"category\":\"{}\",\"description\":\"{}\",\"values\":[{}]}}",
+            json_escape(preset.name),
+            json_escape(preset.category.name()),
+            json_escape(preset.description),
+            values
+        );
+        return Ok(());
+    }
     println!("{}  [{}]", preset.name, preset.category.name());
     println!("{}", preset.description);
     println!("{} set values:", preset.values.len());
@@ -131,11 +200,7 @@ fn cmd_info(args: &[String]) -> Result<(), String> {
             group = info.group;
             println!("\n[{group}]");
         }
-        println!(
-            "  {:<22} {}",
-            info.name,
-            params::format(info.id, v)
-        );
+        println!("  {:<22} {}", info.name, params::format(info.id, v));
     }
     Ok(())
 }
@@ -143,6 +208,7 @@ fn cmd_info(args: &[String]) -> Result<(), String> {
 fn cmd_render(args: &[String]) -> Result<(), String> {
     let mut preset_name: Option<String> = None;
     let mut gain_db = 0.0f32;
+    let mut overrides = Vec::new();
     let mut positional = Vec::new();
     let mut i = 0;
     while i < args.len() {
@@ -158,6 +224,16 @@ fn cmd_render(args: &[String]) -> Result<(), String> {
                     .parse()
                     .map_err(|_| "--gain must be a number")?;
                 i += 2;
+            }
+            "--param" => {
+                overrides.push(parse_override(
+                    args.get(i + 1).ok_or("--param needs Name=Value")?,
+                )?);
+                i += 2;
+            }
+            "--" => {
+                positional.extend(args[i + 1..].iter().cloned());
+                break;
             }
             other => {
                 positional.push(other.to_string());
@@ -178,7 +254,7 @@ fn cmd_render(args: &[String]) -> Result<(), String> {
         input.samples.iter_mut().for_each(|v| *v *= g);
     }
     let (l, r) = to_stereo(&input);
-    let (out_l, out_r, ms) = render(preset, input.sample_rate, l, r)?;
+    let (out_l, out_r, ms) = render(preset, input.sample_rate, l, r, &overrides)?;
     let frames = out_l.len();
     let mut file = AudioFile {
         sample_rate: input.sample_rate,
@@ -200,6 +276,7 @@ fn cmd_tone(args: &[String]) -> Result<(), String> {
     let mut note = 82.0f32;
     let mut seconds = 4.0f32;
     let mut preset_name: Option<String> = None;
+    let mut overrides = Vec::new();
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -223,6 +300,12 @@ fn cmd_tone(args: &[String]) -> Result<(), String> {
                 preset_name = Some(args.get(i + 1).ok_or("--preset needs a name")?.clone());
                 i += 2;
             }
+            "--param" => {
+                overrides.push(parse_override(
+                    args.get(i + 1).ok_or("--param needs Name=Value")?,
+                )?);
+                i += 2;
+            }
             other => {
                 out = Some(other.to_string());
                 i += 1;
@@ -236,7 +319,7 @@ fn cmd_tone(args: &[String]) -> Result<(), String> {
     };
     let sr = 48_000u32;
     let (l, r) = pluck(note, seconds, sr);
-    let (out_l, out_r, ms) = render(preset, sr, l, r)?;
+    let (out_l, out_r, ms) = render(preset, sr, l, r, &overrides)?;
     let mut file = AudioFile {
         sample_rate: sr,
         channels: 2,
@@ -249,6 +332,162 @@ fn cmd_tone(args: &[String]) -> Result<(), String> {
     wav::write_file(&out, &file, WavFormat::Pcm24).map_err(|e| format!("writing output: {e}"))?;
     report(&file, ms);
     Ok(())
+}
+
+/// Parse a `Name=Value` parameter override.
+fn parse_override(spec: &str) -> Result<(ParamId, f32), String> {
+    let (name, value) = spec
+        .split_once('=')
+        .ok_or_else(|| format!("--param needs Name=Value, got '{spec}'"))?;
+    let name = name.trim();
+    let id = params::by_name(name).ok_or_else(|| format!("unknown parameter '{name}'"))?;
+    let v = params::parse(id, value.trim()).ok_or_else(|| {
+        format!(
+            "cannot parse '{}' for parameter '{}'",
+            value.trim(),
+            name
+        )
+    })?;
+    Ok((id, v))
+}
+
+fn json_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// Render every preset through a synthetic DI signal and report levels, limiter
+/// work and speed. Non-zero exit if anything is broken or unusably quiet.
+fn cmd_check(args: &[String]) -> Result<(), String> {
+    let mut only: Option<String> = None;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--preset" | "-p" => {
+                only = Some(args.get(i + 1).ok_or("--preset needs a name")?.clone());
+                i += 2;
+            }
+            other => return Err(format!("unknown check option '{other}'")),
+        }
+    }
+    let list: Vec<&Preset> = match &only {
+        Some(n) => vec![preset::find(n).ok_or_else(|| format!("no preset named '{n}'"))?],
+        None => preset::presets().iter().collect(),
+    };
+    let sr = 48_000u32;
+    let seconds = 1.0f32;
+    let (l, r) = pluck(52.0, seconds, sr);
+    println!(
+        "{:<26} {:<12} {:>7} {:>7} {:>7} {:>7} {:>8}",
+        "Preset", "Category", "Peak", "RMS", "Crest", "GR", "Speed"
+    );
+    println!("{}", "-".repeat(84));
+    let mut failures: Vec<String> = Vec::new();
+    let mut worst_peak = 0.0f32;
+    let mut slowest = (f64::INFINITY, "");
+    let mut quietest = (f32::INFINITY, "");
+    for p in &list {
+        let mut engine = Engine::new();
+        engine.prepare(&PrepareCtx {
+            sample_rate: sr as f32,
+            max_block: BLOCK,
+        });
+        if let Err(e) = engine.apply_preset(p) {
+            failures.push(format!("{}: {e}", p.name));
+            continue;
+        }
+        let mut bl = vec![0.0f32; BLOCK];
+        let mut br = vec![0.0f32; BLOCK];
+        let start = Instant::now();
+        let mut peak = 0.0f32;
+        let mut sum_sq = 0.0f64;
+        let mut count = 0usize;
+        let mut finite = true;
+        let mut gr = 0.0f32;
+        let frames = l.len();
+        let mut pos = 0usize;
+        while pos < frames {
+            let n = BLOCK.min(frames - pos);
+            bl[..n].copy_from_slice(&l[pos..pos + n]);
+            br[..n].copy_from_slice(&r[pos..pos + n]);
+            engine.process(&mut bl[..n], &mut br[..n]);
+            gr = gr.min(engine.limiter_reduction_db());
+            for i in 0..n {
+                let (a, b) = (bl[i], br[i]);
+                if !a.is_finite() || !b.is_finite() {
+                    finite = false;
+                    continue;
+                }
+                peak = peak.max(a.abs()).max(b.abs());
+                sum_sq += (a as f64) * (a as f64) + (b as f64) * (b as f64);
+                count += 2;
+            }
+            pos += n;
+        }
+        let elapsed = start.elapsed().as_secs_f64().max(1e-9);
+        let rms = (sum_sq / count.max(1) as f64).sqrt() as f32;
+        let crest = 20.0 * (peak.max(1e-9) / rms.max(1e-9)).log10();
+        let speed = (frames as f64 / sr as f64) / elapsed;
+        println!(
+            "{:<26} {:<12} {:>7.3} {:>7.4} {:>6.1}dB {:>6.1}dB {:>7.1}x",
+            p.name,
+            p.category.name(),
+            peak,
+            rms,
+            crest.min(99.9),
+            gr,
+            speed
+        );
+        worst_peak = worst_peak.max(peak);
+        if speed < slowest.0 {
+            slowest = (speed, p.name);
+        }
+        if rms < quietest.0 {
+            quietest = (rms, p.name);
+        }
+        if !finite {
+            failures.push(format!("{}: non-finite output", p.name));
+        } else if peak > 1.0 + 1e-6 {
+            failures.push(format!("{}: peak {peak:.4} above full scale", p.name));
+        } else if peak >= 0.9995 {
+            failures.push(format!(
+                "{}: hard-clipping at full scale (peak {peak:.4})",
+                p.name
+            ));
+        } else if peak < 0.005 || rms < 0.0005 {
+            failures.push(format!("{}: silent (peak {peak:.4}, rms {rms:.5})", p.name));
+        } else if speed < 1.0 {
+            failures.push(format!("{}: slower than realtime ({speed:.2}x)", p.name));
+        }
+    }
+    println!(
+        "\n{} presets checked: worst peak {worst_peak:.3}, quietest {} (rms {rms:.4}), slowest {} ({speed:.1}x)",
+        list.len(),
+        quietest.1,
+        slowest.1,
+        rms = quietest.0,
+        speed = slowest.0
+    );
+    if failures.is_empty() {
+        println!("all presets passed");
+        Ok(())
+    } else {
+        for f in &failures {
+            println!("  ! {f}");
+        }
+        Err(format!("{} preset check(s) failed", failures.len()))
+    }
 }
 
 fn to_stereo(f: &AudioFile) -> (Vec<f32>, Vec<f32>) {
@@ -278,10 +517,11 @@ fn to_stereo(f: &AudioFile) -> (Vec<f32>, Vec<f32>) {
 /// Run the engine over a whole buffer, trimming the reported latency so the
 /// file lines up sample-accurately with the input.
 fn render(
-    preset: Option<&amp_core::preset::Preset>,
+    preset: Option<&Preset>,
     sr: u32,
     l: Vec<f32>,
     r: Vec<f32>,
+    overrides: &[(ParamId, f32)],
 ) -> Result<(Vec<f32>, Vec<f32>, f64), String> {
     let frames = l.len().max(r.len());
     let mut engine = Engine::new();
@@ -291,6 +531,13 @@ fn render(
     });
     if let Some(p) = preset {
         engine.apply_preset(p)?;
+    }
+    if !overrides.is_empty() {
+        let mut p = *engine.params();
+        for &(id, v) in overrides {
+            p.set(id, v);
+        }
+        engine.set_params(&p);
     }
     let latency = engine.latency() as usize;
     let mut out_l = Vec::with_capacity(frames);
