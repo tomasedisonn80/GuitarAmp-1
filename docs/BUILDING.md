@@ -121,7 +121,7 @@ g++ -std=c++17 -O2 -I"$VST3_SDK" tools/abi_harness.cpp -o /tmp/abi/abi_harness -
 Expected output ends with:
 
 ```
-104 passed, 0 failed
+157 passed, 0 failed
 ```
 
 The harness checks the factory, class ids, interface queries, bus layouts,
@@ -197,7 +197,7 @@ cargo test --release
 
 1. `cargo test --release` — all 224 tests pass.
 2. `./scripts/build_bundle.sh` — bundle builds, exports verified.
-3. `/tmp/abi/abi_harness dist/.../AmpForge.so` — 104 checks pass.
+3. `/tmp/abi/abi_harness dist/.../AmpForge.so` — 157 checks pass.
 4. `cargo run --release -p amp-cli -- tone /tmp/check.wav --preset "Recto Modern"`
    — finite output, peak below 0 dBFS.
 5. Check `dist/AmpForge.vst3/Contents/moduleinfo.json` version and class ids.

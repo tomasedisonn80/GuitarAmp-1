@@ -30,7 +30,7 @@ SDK linked into the plug-in.
 - **Tone and mastering**: 3-band EQ with high-pass and low-pass filters, tape
   saturation, stereo width, mono-below filter, dry/wet, a peak limiter with
   inter-sample detection, and a post-limiter output trim.
-- **Presets**: 123 factory presets across clean, crunch, rock, metal, blues,
+- **Presets**: 143 factory presets across clean, crunch, rock, metal, funk,
   funk, country, ambient, bass, lead, acoustic and experimental categories,
   all level-matched and auditioned through the offline renderer.
 - **Automation**: a fully automatable parameter set covering the whole signal

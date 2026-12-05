@@ -162,6 +162,7 @@ macro_rules! preset {
 pub mod bank_acoustic_bass;
 pub mod bank_ambient;
 pub mod bank_clean;
+pub mod bank_creative;
 pub mod bank_crunch;
 pub mod bank_metal;
 pub mod bank_rock;
@@ -177,6 +178,7 @@ pub fn presets() -> &'static [Preset] {
         v.extend_from_slice(bank_metal::BANK);
         v.extend_from_slice(bank_ambient::BANK);
         v.extend_from_slice(bank_acoustic_bass::BANK);
+        v.extend_from_slice(bank_creative::BANK);
         v
     })
 }

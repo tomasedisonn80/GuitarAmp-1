@@ -5,6 +5,8 @@
 #include <cstring>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
+#include <string>
 #include <vector>
 #include <dlfcn.h>
 
@@ -13,6 +15,7 @@
 #include "pluginterfaces/base/ibstream.h"
 #include "pluginterfaces/vst/ivstcomponent.h"
 #include "pluginterfaces/vst/ivstaudioprocessor.h"
+#include "pluginterfaces/vst/ivstparameterchanges.h"
 #include "pluginterfaces/vst/ivsteditcontroller.h"
 #include "pluginterfaces/vst/ivstunits.h"
 #include "pluginterfaces/vst/ivstmidicontrollers.h"
@@ -96,6 +99,110 @@ public:
     tresult PLUGIN_API tell(int64* p) override {
         if (p) *p = pos;
         return kResultOk;
+    }
+};
+
+// ---- small helpers ------------------------------------------------------
+
+static bool u16Equals(const char16* s, const char* a) {
+    for (int i = 0;; i++) {
+        unsigned char c = (unsigned char)a[i];
+        if ((uint16_t)s[i] != (uint16_t)c) return false;
+        if (c == 0) return true;
+    }
+}
+
+static bool u16Has(const char16* s, const char* a) {
+    int n = (int)strlen(a);
+    for (int i = 0; s[i]; i++) {
+        int j = 0;
+        while (j < n && s[i + j] == (uint16_t)(unsigned char)a[j]) j++;
+        if (j == n) return true;
+    }
+    return false;
+}
+
+// Read a plain parameter value out of a component state blob. Layout is
+// 4-byte magic, version, parameter count, then one f32 per parameter id.
+static bool getStateParam(IComponent* comp, ParamID id, float& out) {
+    MemStream s;
+    if (comp->getState(&s) != kResultOk) return false;
+    size_t off = 12 + (size_t)id * 4;
+    if (s.data.size() < off + 4) return false;
+    memcpy(&out, s.data.data() + off, 4);
+    return true;
+}
+
+static double presetNumber(const std::string& text, const char* key, double fallback) {
+    std::string needle = std::string(key) + "=";
+    size_t p = text.find(needle);
+    if (p == std::string::npos) return fallback;
+    return atof(text.c_str() + p + needle.size());
+}
+
+// ---- host-side automation objects ---------------------------------------
+
+struct QueuePoint {
+    int32 offset;
+    ParamValue value;
+};
+
+class ParamQueue : public IParamValueQueue {
+public:
+    ParamID id = 0;
+    std::vector<QueuePoint> points;
+
+    tresult PLUGIN_API queryInterface(const TUID, void** obj) override {
+        if (obj) *obj = nullptr;
+        return kNoInterface;
+    }
+    uint32 PLUGIN_API addRef() override { return 1; }
+    uint32 PLUGIN_API release() override { return 1; }
+    ParamID PLUGIN_API getParameterId() override { return id; }
+    int32 PLUGIN_API getPointCount() override { return (int32)points.size(); }
+    tresult PLUGIN_API getPoint(int32 index, int32& sampleOffset, ParamValue& value) override {
+        if (index < 0 || index >= (int32)points.size()) return kResultFalse;
+        sampleOffset = points[(size_t)index].offset;
+        value = points[(size_t)index].value;
+        return kResultOk;
+    }
+    tresult PLUGIN_API addPoint(int32 sampleOffset, ParamValue value, int32& index) override {
+        index = (int32)points.size();
+        points.push_back({sampleOffset, value});
+        return kResultOk;
+    }
+};
+
+class ParamChanges : public IParameterChanges {
+public:
+    std::vector<ParamQueue*> queues;
+
+    tresult PLUGIN_API queryInterface(const TUID, void** obj) override {
+        if (obj) *obj = nullptr;
+        return kNoInterface;
+    }
+    uint32 PLUGIN_API addRef() override { return 1; }
+    uint32 PLUGIN_API release() override { return 1; }
+    int32 PLUGIN_API getParameterCount() override { return (int32)queues.size(); }
+    IParamValueQueue* PLUGIN_API getParameterData(int32 index) override {
+        if (index < 0 || index >= (int32)queues.size()) return nullptr;
+        return queues[(size_t)index];
+    }
+    IParamValueQueue* PLUGIN_API addParameterData(const ParamID& id, int32& index) override {
+        for (size_t i = 0; i < queues.size(); i++) {
+            if (queues[i]->id == id) {
+                index = (int32)i;
+                return queues[i];
+            }
+        }
+        ParamQueue* q = new ParamQueue();
+        q->id = id;
+        queues.push_back(q);
+        index = (int32)queues.size() - 1;
+        return q;
+    }
+    ~ParamChanges() {
+        for (ParamQueue* q : queues) delete q;
     }
 };
 
@@ -270,6 +377,124 @@ int main(int argc, char** argv) {
     CHECK(mm->getMidiControllerAssignment(0, 0, 11, midiId) == kResultOk && midiId > 0,
           "MIDI CC 11 mapped");
 
+    uint32 latA = ap->getLatencySamples();
+    uint32 latB = ap->getLatencySamples();
+    printf("      latency now: %u samples\n", latA);
+    CHECK(latA == latB, "latency is stable across queries");
+    CHECK(latA <= 512, "latency is within a musical bound");
+
+    // ---- Host automation queues ------------------------------------------
+    ParamChanges changes;
+    int32 qi = 0;
+    ParamQueue* qGain = static_cast<ParamQueue*>(changes.addParameterData(45, qi));
+    int32 pi = 0;
+    qGain->addPoint(0, 0.2, pi);
+    qGain->addPoint(64, 0.6, pi);
+    qGain->addPoint(255, 0.9, pi);
+    pd.inputParameterChanges = &changes;
+    CHECK(ap->process(pd) == kResultOk, "process with an automation queue");
+    float autoGain = -1.0f;
+    bool autoRead = getStateParam(comp, 45, autoGain);
+    printf("      automated amp gain: %.3f (want 9.0)\n", autoGain);
+    CHECK(autoRead && std::fabs(autoGain - 9.0f) < 0.02f, "last automation point wins");
+
+    ParamQueue* qUnknown = static_cast<ParamQueue*>(changes.addParameterData(9999, qi));
+    pi = 0;
+    qUnknown->addPoint(0, 1.0, pi);
+    CHECK(ap->process(pd) == kResultOk, "unknown automation id is safe");
+    float afterUnknown = -1.0f;
+    CHECK(getStateParam(comp, 45, afterUnknown) &&
+              std::fabs(afterUnknown - autoGain) < 1e-6f,
+          "unknown automation id leaves parameters alone");
+
+    qGain->points.clear();
+    pi = 0;
+    qGain->addPoint(0, 1.5, pi);
+    CHECK(ap->process(pd) == kResultOk, "out-of-range automation is safe");
+    float afterRange = -1.0f;
+    CHECK(getStateParam(comp, 45, afterRange) && afterRange >= -1e-4f &&
+              afterRange <= 10.0001f,
+          "out-of-range automation stays in range");
+
+    qGain->points.clear();
+    pi = 0;
+    qGain->addPoint(0, 0.5, pi);
+    ap->process(pd);
+    pd.inputParameterChanges = nullptr;
+
+    // ---- Bus arrangements ------------------------------------------------
+    float* in1[1] = {inL};
+    float* in2[2] = {inL, inR};
+    float* out1[1] = {outL};
+    float* out2[2] = {outL, outR};
+    SpeakerArrangement monoArr = SpeakerArr::kMono;
+    SpeakerArrangement stereoArr = SpeakerArr::kStereo;
+    SpeakerArrangement gotIn = 0, gotOut = 0;
+
+    CHECK(ap->setBusArrangements(&monoArr, 1, &monoArr, 1) == kResultOk,
+          "setBusArrangements mono/mono");
+    CHECK(ap->getBusArrangement(kInput, 0, gotIn) == kResultOk &&
+              gotIn == SpeakerArr::kMono,
+          "mono input reported back");
+    CHECK(ap->getBusArrangement(kOutput, 0, gotOut) == kResultOk &&
+              gotOut == SpeakerArr::kMono,
+          "mono output reported back");
+    inBus.numChannels = 1;
+    inBus.channelBuffers32 = in1;
+    outBus.numChannels = 1;
+    outBus.channelBuffers32 = out1;
+    bool monoOk = true;
+    for (int b = 0; b < 8; b++) {
+        for (int i = 0; i < N; i++)
+            inL[i] = (float)(0.2 * sin(2 * M_PI * 196.0 * (double)(b * N + i) / 48000.0));
+        monoOk = monoOk && ap->process(pd) == kResultOk;
+        for (int i = 0; i < N; i++) monoOk = monoOk && std::isfinite(outL[i]);
+    }
+    CHECK(monoOk && blockRms(outL, outL, N) > 0.001, "mono in/out is finite and audible");
+
+    CHECK(ap->setBusArrangements(&monoArr, 1, &stereoArr, 1) == kResultOk,
+          "setBusArrangements mono in / stereo out");
+    ap->getBusArrangement(kInput, 0, gotIn);
+    ap->getBusArrangement(kOutput, 0, gotOut);
+    CHECK(gotIn == SpeakerArr::kMono && gotOut == SpeakerArr::kStereo,
+          "mono-in/stereo-out reported back");
+    inBus.numChannels = 1;
+    outBus.numChannels = 2;
+    outBus.channelBuffers32 = out2;
+    bool monoToStereo = true;
+    for (int b = 0; b < 4; b++) {
+        monoToStereo = monoToStereo && ap->process(pd) == kResultOk;
+        for (int i = 0; i < N; i++)
+            monoToStereo = monoToStereo && std::isfinite(outL[i]) && std::isfinite(outR[i]);
+    }
+    CHECK(monoToStereo && blockRms(outL, outR, N) > 0.0005,
+          "mono-in/stereo-out produces finite audio on both channels");
+
+    CHECK(ap->setBusArrangements(&stereoArr, 1, &monoArr, 1) == kResultOk,
+          "setBusArrangements stereo in / mono out");
+    ap->getBusArrangement(kInput, 0, gotIn);
+    ap->getBusArrangement(kOutput, 0, gotOut);
+    CHECK(gotIn == SpeakerArr::kStereo && gotOut == SpeakerArr::kMono,
+          "stereo-in/mono-out reported back");
+    inBus.numChannels = 2;
+    inBus.channelBuffers32 = in2;
+    outBus.numChannels = 1;
+    outBus.channelBuffers32 = out1;
+    bool stereoToMono = true;
+    for (int b = 0; b < 4; b++) {
+        stereoToMono = stereoToMono && ap->process(pd) == kResultOk;
+        for (int i = 0; i < N; i++) stereoToMono = stereoToMono && std::isfinite(outL[i]);
+    }
+    CHECK(stereoToMono && blockRms(outL, outL, N) > 0.0005,
+          "stereo-in/mono-out produces finite audio");
+
+    CHECK(ap->setBusArrangements(&stereoArr, 1, &stereoArr, 1) == kResultOk,
+          "setBusArrangements back to stereo");
+    inBus.numChannels = 2;
+    outBus.numChannels = 2;
+    outBus.channelBuffers32 = out2;
+    ap->process(pd);
+
     // ---- Controller ------------------------------------------------------
     IEditController* ctrl = nullptr;
     r = factory->createInstance(controllerCid, IID_EDIT_CONTROLLER, (void**)&ctrl);
@@ -294,6 +519,48 @@ int main(int argc, char** argv) {
     }
     CHECK(titled == nParams, "every parameter has a title");
     CHECK(defaultsOk == nParams, "every default is normalised");
+    ParameterInfo over{};
+    CHECK(ctrl->getParameterInfo(nParams, over) != kResultOk, "parameter count is bounded");
+
+    // ---- Parameter metadata by type ------------------------------------
+    ParameterInfo pTrim{}, pGain{}, pModel{}, pOn{}, pHz{}, pLevel{};
+    CHECK(ctrl->getParameterInfo(0, pTrim) == kResultOk, "input trim info");
+    CHECK(ctrl->getParameterInfo(45, pGain) == kResultOk, "amp gain info");
+    CHECK(ctrl->getParameterInfo(43, pModel) == kResultOk, "amp model info");
+    CHECK(ctrl->getParameterInfo(42, pOn) == kResultOk, "amp on/off info");
+    CHECK(ctrl->getParameterInfo(84, pHz) == kResultOk, "high-cut info");
+    CHECK(ctrl->getParameterInfo(85, pLevel) == kResultOk, "cab level info");
+    CHECK(u16Equals(pTrim.units, "dB") && u16Equals(pLevel.units, "dB"),
+          "dB parameters report the dB unit");
+    CHECK(u16Equals(pHz.units, "Hz"), "Hz parameter reports the Hz unit");
+    CHECK(pTrim.stepCount == 0 && pGain.stepCount == 0, "continuous parameters have no steps");
+    CHECK(pOn.stepCount == 1, "boolean parameter is a single step");
+    CHECK(pModel.stepCount == 20, "choice parameter reports its step count");
+    CHECK((pModel.flags & ParameterInfo::kIsList) != 0, "choice parameter is marked as a list");
+    CHECK((pGain.flags & ParameterInfo::kCanAutomate) != 0, "gain is automatable");
+    CHECK((pGain.flags & ParameterInfo::kIsReadOnly) == 0, "gain is not read-only");
+    CHECK(std::fabs(pModel.defaultNormalizedValue - 3.0 / 20.0) < 1e-6,
+          "choice default is normalised from its plain default");
+
+    // ---- Parameter strings are normalised on the wire ------------------
+    auto stringRoundTrip = [&](ParamID id, double norm, const char* mustHave, const char* label) {
+        char16 s[128];
+        memset(s, 0, sizeof(s));
+        bool formatted = ctrl->getParamStringByValue(id, norm, s) == kResultOk && s[0] != 0;
+        ParamValue back = -1.0;
+        bool parsed = ctrl->getParamValueByString(id, s, back) == kResultOk;
+        bool close = parsed && std::fabs(back - norm) < 0.02;
+        bool unit = mustHave == nullptr || u16Has(s, mustHave);
+        CHECK(formatted && parsed && close && unit, label);
+        if (!(formatted && parsed && close && unit))
+            printf("      id %u norm %.3f -> parsed %.4f, text present=%d\n",
+                   (unsigned)id, norm, back, s[0] != 0);
+    };
+    stringRoundTrip(0, 0.5, "dB", "dB parameter string round-trips");
+    stringRoundTrip(84, 0.5, "Hz", "log Hz parameter string round-trips");
+    stringRoundTrip(43, 3.0 / 20.0, "Plexi 100", "choice parameter formats by name");
+    stringRoundTrip(42, 0.0, "Off", "boolean parameter formats Off");
+    stringRoundTrip(42, 1.0, "On", "boolean parameter formats On");
 
     ParameterInfo p0{};
     CHECK(ctrl->getParameterInfo(0, p0) == kResultOk, "parameter 0 info");
@@ -330,7 +597,7 @@ int main(int argc, char** argv) {
     IProgramListData* pld = nullptr;
     CHECK(ctrl->queryInterface(IID_PROGRAM_LIST_DATA, (void**)&pld) == kResultOk && pld,
           "IProgramListData");
-    if (pld) {
+    if (pld && ui) {
         CHECK(pld->programDataSupported(0) == kResultTrue, "program data supported");
         MemStream ps;
         CHECK(pld->getProgramData(0, 0, &ps) == kResultOk && ps.data.size() > 20,
@@ -338,6 +605,43 @@ int main(int argc, char** argv) {
         MemStream ps2;
         ps2.data = ps.data;
         CHECK(pld->setProgramData(0, 3, &ps2) == kResultOk, "setProgramData reads it back");
+
+        ProgramListInfo pli2{};
+        CHECK(ui->getProgramListInfo(0, pli2) == kResultOk, "program list info for round-trip");
+        CHECK(pli2.programCount > 100, "full factory program list");
+        char16 pname[128];
+        int32 idxs[3] = {0, pli2.programCount / 2, pli2.programCount - 1};
+        bool namesOk = true;
+        for (int k = 0; k < 3; k++) {
+            memset(pname, 0, sizeof(pname));
+            namesOk = namesOk && ui->getProgramName(0, idxs[k], pname) == kResultOk &&
+                      pname[0] != 0;
+        }
+        CHECK(namesOk, "first, middle and last programs have names");
+    int namedPrograms = 0;
+    for (int32 i = 0; i < pli2.programCount; i++) {
+        memset(pname, 0, sizeof(pname));
+        if (ui->getProgramName(0, i, pname) == kResultOk && pname[0] != 0) namedPrograms++;
+    }
+    CHECK(namedPrograms == pli2.programCount, "every factory program has a name");
+
+        MemStream p5;
+        CHECK(pld->getProgramData(0, 5, &p5) == kResultOk && p5.data.size() > 20,
+              "read program 5 data");
+        std::string text(p5.data.begin(), p5.data.end());
+        double wantModel = presetNumber(text, "Amp A Model", 3.0);
+        MemStream p5copy;
+        p5copy.data = p5.data;
+        CHECK(ui->setUnitProgramData(0, 5, &p5copy) == kResultOk, "select program 5");
+        float gotModel = -1.0f;
+        bool modelRead = getStateParam(comp, 43, gotModel);
+        printf("      program 5 Amp A Model: %.2f (want %.2f)\n", gotModel, wantModel);
+        CHECK(modelRead && std::fabs((double)gotModel - wantModel) < 1e-3,
+              "program data restores its parameters");
+
+        MemStream again;
+        CHECK(pld->getProgramData(0, 5, &again) == kResultOk && again.data == p5.data,
+              "getProgramData is repeatable");
         pld->release();
     }
 
@@ -357,6 +661,22 @@ int main(int argc, char** argv) {
     CHECK(comp->getState(&cst) == kResultOk && cst.data.size() > 600, "component getState");
     cst.pos = 0;
     CHECK(ctrl->setComponentState(&cst) == kResultOk, "controller setComponentState");
+
+    // ---- Corrupt and truncated state --------------------------------------
+    MemStream goodState;
+    CHECK(ctrl->getState(&goodState) == kResultOk, "state readable for corruption test");
+    MemStream truncated;
+    size_t cut = goodState.data.size() > 20 ? 20 : goodState.data.size() / 2;
+    truncated.data.assign(goodState.data.begin(), goodState.data.begin() + cut);
+    CHECK(ctrl->setState(&truncated) != kResultOk, "truncated controller state rejected");
+
+    const char junkText[] = "this is not an ampforge state bl-blob";
+    MemStream junk;
+    junk.data.assign(junkText, junkText + sizeof(junkText));
+    CHECK(ctrl->setState(&junk) != kResultOk, "garbage controller state rejected");
+    MemStream cjunk;
+    cjunk.data.assign(junkText, junkText + sizeof(junkText));
+    CHECK(comp->setState(&cjunk) != kResultOk, "garbage component state rejected");
 
     // ---- Live edit through the connection point --------------------------
     IConnectionPoint* ccp = nullptr;
@@ -407,6 +727,54 @@ int main(int argc, char** argv) {
     if (mm) mm->release();
     ctrl->release();
     comp->release();
+
+    // ---- Repeated instance lifecycle -------------------------------------
+    bool stressOk = true;
+    for (int inst = 0; inst < 4; inst++) {
+        IComponent* c2 = nullptr;
+        if (factory->createInstance(ci0.cid, IID_COMPONENT, (void**)&c2) != kResultOk || !c2) {
+            stressOk = false;
+            break;
+        }
+        stressOk = stressOk && c2->initialize(nullptr) == kResultOk;
+        IAudioProcessor* a2 = nullptr;
+        stressOk = stressOk && c2->queryInterface(IID_AUDIO_PROCESSOR, (void**)&a2) == kResultOk &&
+                   a2 != nullptr;
+        IEditController* e2 = nullptr;
+        stressOk = stressOk &&
+                   factory->createInstance(controllerCid, IID_EDIT_CONTROLLER, (void**)&e2) ==
+                       kResultOk &&
+                   e2 != nullptr;
+        if (e2) {
+            stressOk = stressOk && e2->initialize(nullptr) == kResultOk &&
+                       e2->getParameterCount() > 100;
+        }
+        if (a2) {
+            stressOk = stressOk && a2->setupProcessing(setup) == kResultOk;
+            stressOk = stressOk && c2->setActive(true) == kResultOk;
+            stressOk = stressOk && a2->setProcessing(true) == kResultOk;
+            inBus.numChannels = 2;
+            inBus.channelBuffers32 = in2;
+            outBus.numChannels = 2;
+            outBus.channelBuffers32 = out2;
+            for (int b = 0; b < 4; b++) {
+                for (int i = 0; i < N; i++) {
+                    double t = (double)(b * N + i) / 48000.0;
+                    inL[i] = (float)(0.3 * sin(2 * M_PI * 220.0 * t));
+                    inR[i] = inL[i];
+                }
+                stressOk = stressOk && a2->process(pd) == kResultOk;
+            }
+            stressOk = stressOk && a2->getTailSamples() == kInfiniteTail;
+            a2->setProcessing(false);
+            c2->setActive(false);
+            a2->release();
+        }
+        if (e2) e2->release();
+        c2->release();
+    }
+    CHECK(stressOk, "repeated instance lifecycle (create/process/destroy)");
+
     factory->release();
     CHECK(exitFn(), "ModuleExit after use");
     dlclose(lib);

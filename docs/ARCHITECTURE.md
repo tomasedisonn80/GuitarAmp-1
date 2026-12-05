@@ -74,7 +74,7 @@ peak. The engine never lets NaNs escape into the host.
 | `amp-core/src/master.rs` | Stereo width, mono bass, look-ahead limiter, output trim |
 | `amp-core/src/dsp/` | Biquads, saturation, oversampling, convolution, WAV I/O, math |
 | `amp-core/src/params.rs` | The 173-entry parameter table and conversions |
-| `amp-core/src/preset/` | Six preset banks, 123 factory sounds |
+| `amp-core/src/preset/` | Seven preset banks, 143 factory sounds |
 | `amp-vst3/src/abi.rs` | VST3 structs, interface ids, vtable layouts |
 | `amp-vst3/src/factory.rs` | `IPluginFactory3`, class ids, module entry points |
 | `amp-vst3/src/processor.rs` | `IComponent`, `IAudioProcessor`, unit info, MIDI mapping, connection point |
@@ -226,7 +226,7 @@ multiple-inheritance layout without C++ or a macro-heavy bindings generator.
 
 Struct layouts, field offsets and interface ids are asserted in `abi.rs` tests
 against the values from the official headers, and the optional C++ harness
-loads the real `.so` and exercises the whole host contract (104 checks).
+loads the real `.so` and exercises the whole host contract (157 checks).
 
 ### Processor/controller communication
 

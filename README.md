@@ -4,7 +4,7 @@ A complete, from-scratch guitar amplifier and effects plug-in for Linux, macOS
 and Windows. AmpForge is a VST3 that runs a valve-amp engine with **21 amp
 voicings, 12 cabinets, 18 drive pedals, 10 modulation units, 6 delays, 6
 reverbs, a creative rack (pitch, lo-fi, auto-wah), dynamics, EQ, tape and a
-mastering stage** — **173 automatable parameters and 123 factory presets**,
+mastering stage** — **173 automatable parameters and 143 factory presets**,
 all in **pure Rust with zero dependencies**.
 
 No C++ SDK, no bindings crate, no external DSP library, no sampled impulse
@@ -102,7 +102,7 @@ flows:
 Cab A → Cab B → Modulation → Delay → Reverb → EQ → Tape → Output → Engine →
 MIDI`
 
-The **123 factory presets** are available through the host's program list.
+The **143 factory presets** are available through the host's program list.
 Preset names are unique, and every preset is a sparse set of parameter values,
 so loading one never changes anything the host does not know about.
 
@@ -179,7 +179,7 @@ amp-core/
   src/eqfx.rs         3-band EQ plus HP/LP, four wah models
   src/master.rs       width, mono bass, causal peak limiter, output trim
   src/dsp/            filters, saturation, oversampling, convolution, WAV
-  src/preset/         six preset banks, 123 sounds
+  src/preset/         seven preset banks, 143 sounds
 amp-vst3/
   src/abi.rs          hand-written VST3 structs, IIDs and vtables
   src/processor.rs    IComponent + IAudioProcessor + unit info + MIDI mapping
@@ -213,7 +213,7 @@ C++). With the VST3 SDK headers available:
 ```bash
 g++ -std=c++17 -O2 -I"$VST3_SDK" tools/abi_harness.cpp -o /tmp/abi_harness -ldl
 /tmp/abi_harness dist/AmpForge.vst3/Contents/x86_64-linux/AmpForge.so
-# 104 passed, 0 failed
+# 157 passed, 0 failed
 ```
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design,
