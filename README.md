@@ -110,8 +110,9 @@ so loading one never changes anything the host does not know about.
 Other host-facing behaviour:
 
 - **Automation** is supported for all 173 parameters. Parameter changes are
-  applied at block boundaries (the last point of each host queue), which keeps
-  the engine real-time safe and click-free.
+  applied at block boundaries (the last point of each host queue). This is
+  block-rate automation, not sample-accurate; cab/mic changes rebuild that
+  cabinet's convolution state, so avoid automating those at audio rate.
 - **Latency** is reported through `IAudioProcessor::getLatencySamples` and
   matches the oversampler exactly, so host delay compensation stays aligned.
 - **Tails** are reported as infinite: delay and reverb feedback can ring after
@@ -200,8 +201,8 @@ docs/                 architecture, preset catalogue, build guide
 cargo test --release
 ```
 
-The workspace suite currently runs **224 tests** — 175 engine unit tests, 6
-engine integration tests, 9 audio-quality measurements and 34 VST3/ABI tests —
+The workspace suite currently runs **230 tests** — 178 engine unit tests, 6
+engine integration tests, 9 audio-quality measurements and 37 VST3/ABI tests —
 covering DSP behaviour, the full chain at several sample rates and block sizes,
 aliasing and harmonic integrity, preset loudness, parameter automation,
 bus layouts, state round-trips, live controller→processor edits and a

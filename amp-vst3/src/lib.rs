@@ -57,6 +57,20 @@ pub extern "system" fn ExitDll() -> bool {
     true
 }
 
+/// macOS bundle entry point. VST3 hosts call this instead of `ModuleEntry`.
+#[cfg(target_os = "macos")]
+#[no_mangle]
+pub extern "C" fn bundleEntry(_context: *mut c_void) -> bool {
+    true
+}
+
+/// macOS bundle exit point, the counterpart of `bundleEntry`.
+#[cfg(target_os = "macos")]
+#[no_mangle]
+pub extern "C" fn bundleExit() -> bool {
+    true
+}
+
 /// Return a new `IPluginFactory` (reference count 1, owned by the caller).
 #[no_mangle]
 pub extern "system" fn GetPluginFactory() -> *mut c_void {

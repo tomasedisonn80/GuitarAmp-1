@@ -23,8 +23,20 @@ SDK linked into the plug-in.
 - Both Expression and Wah CC assignments now drive live parameters (Output
   Level and Wah Position) and are readable by the controller, instead of
   pointing at a dead mapping.
-- The declared MSRV is 1.77, matching the language features in use.
+- The declared MSRV is 1.77, matching the language features in use; the
+  parameter count is a literal so the crate builds there, and CI tests the
+  toolchain.
 - The macOS bundle check now recognises Mach-O symbol spellings.
+- macOS builds export the required `bundleEntry`/`bundleExit` entry points;
+  CI and the release workflow verify them instead of publishing a bundle that
+  only exists on disk.
+- Session state loaded before `setupProcessing` now reaches the engine, so
+  hosts that restore a session before preparing audio keep the saved sound.
+- The process context tempo is only used when the host marks it valid.
+- `moduleinfo.json` now advertises the same simple-mode class flags and
+  sub-categories as the runtime factory.
+- Connected controllers keep their parameter mirror and program index in sync
+  with the processor's shared block.
 
 ### Added
 

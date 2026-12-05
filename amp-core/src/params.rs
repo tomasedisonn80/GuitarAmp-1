@@ -410,7 +410,9 @@ params! {
 }
 
 /// Number of host parameters.
-pub const PARAM_COUNT: usize = PARAM_INFO.len();
+/// Number of parameters. Kept as a literal so the constant works on the
+/// declared MSRV; a test keeps it in sync with `PARAM_INFO`.
+pub const PARAM_COUNT: usize = 173;
 
 /// Groups in editor order.
 pub const GROUPS: &[&str] = &[
@@ -663,6 +665,11 @@ impl Params {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn count_matches_the_table() {
+        assert_eq!(PARAM_INFO.len(), PARAM_COUNT);
+    }
 
     #[test]
     fn ids_are_sequential_and_unique() {

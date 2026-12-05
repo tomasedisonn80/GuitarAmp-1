@@ -147,7 +147,7 @@ dust cap), a noise excitation amount and on-axis/off-axis roll-off. The engine
 renders a short impulse response from that model at run time, applies the
 selected microphone's proximity/presence/off-axis response, adds room
 reflections, then convolves with a zero-latency direct-form FIR (IRs are at
-most 1024 taps). Mic position and distance interpolate continuously between
+most 2048 taps). Mic position and distance interpolate continuously between
 the modelled positions, which a fixed file-based IR cannot do.
 
 ## Effects

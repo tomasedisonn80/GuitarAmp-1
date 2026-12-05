@@ -70,14 +70,7 @@ jobs:
       - name: Build and assemble bundle
         run: |
           set -euo pipefail
-          if ! ./scripts/build_bundle.sh; then
-            if [ -f dist/AmpForge.vst3/Contents/MacOS/AmpForge ]; then
-              echo "::warning::build_bundle.sh export check is ELF-specific; Mach-O bundle was assembled"
-            else
-              echo "build_bundle.sh failed before producing a bundle" >&2
-              exit 1
-            fi
-          fi
+          ./scripts/build_bundle.sh
           test -f dist/AmpForge.vst3/Contents/MacOS/AmpForge
 
       - name: Upload bundle

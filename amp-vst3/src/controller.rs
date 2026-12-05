@@ -567,16 +567,22 @@ unsafe extern "system" fn cu_set_unit_program_data(
     let inner = inner_of(this);
     let bytes = stream::read_to_end(stream_ptr, 64 * 1024);
     if let Some((_name, p)) = shared::parse_preset_text(&bytes) {
-        inner.shared().store_all(&p);
+        let target = inner.shared();
+        target.store_all(&p);
         inner.shared.store_all(&p);
-        inner.shared.program.store(index, Ordering::Relaxed);
+        target.program.store(index, Ordering::Relaxed);
         inner.restart(K_PARAM_VALUES_CHANGED);
         return K_RESULT_OK;
     }
     // Not a preset blob: rewind and try a full component state blob.
-    if stream::seek(stream_ptr, 0, stream::K_SEEK_SET)
-        && shared::load_state(&inner.shared, stream_ptr)
-    {
+    if stream::seek(stream_ptr, 0, stream::K_SEEK_SET) && shared::load_state(inner.shared(), stream_ptr) {
+        // When connected, `shared()` is the processor's block; keep the local
+        // mirror in sync too (rewinding, because a stream is consumed).
+        if !inner.peer_shared.load(Ordering::Acquire).is_null()
+            && stream::seek(stream_ptr, 0, stream::K_SEEK_SET)
+        {
+            shared::load_state(&inner.shared, stream_ptr);
+        }
         inner.restart(K_PARAM_VALUES_CHANGED);
         return K_RESULT_OK;
     }
@@ -629,8 +635,10 @@ unsafe extern "system" fn pl_set_program_data(
     let Some((_name, p)) = shared::parse_preset_text(&bytes) else {
         return K_RESULT_FALSE;
     };
-    inner.shared().store_all(&p);
+    let target = inner.shared();
+    target.store_all(&p);
     inner.shared.store_all(&p);
+    target.program.store(index, Ordering::Relaxed);
     inner.shared.program.store(index, Ordering::Relaxed);
     inner.restart(K_PARAM_VALUES_CHANGED);
     K_RESULT_OK
@@ -651,7 +659,7 @@ unsafe extern "system" fn ctl_map_cc(
     if id.is_null() {
         return K_RESULT_INVALID_ARGUMENT;
     }
-    let shared = &inner_of(this).shared;
+    let shared = inner_of(this).shared();
     let exp_cc = shared.get(params::MIDI_EXP_CC).round() as i16;
     let wah_cc = shared.get(params::MIDI_WAH_CC).round() as i16;
     let mapped = if cc == exp_cc {

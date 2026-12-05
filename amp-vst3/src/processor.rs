@@ -22,6 +22,8 @@ use crate::stream;
 
 /// Maximum block we hand to the engine at once (it chunks larger blocks).
 const MAX_CHUNK: usize = 4096;
+/// `ProcessContext::StatesAndFlags::kTempoValid`
+const K_TEMPO_VALID: u32 = 1 << 10;
 
 /// Everything the processor owns beyond its vtable slots.
 pub struct ProcInner {
@@ -456,7 +458,11 @@ unsafe extern "system" fn a_setup_processing(
         sample_rate: s.sample_rate as f32,
         max_block: inner.max_block,
     });
-    inner.params = *inner.engine.params();
+    // A host may restore session state before calling setupProcessing. Apply
+    // that snapshot to the freshly prepared engine; otherwise the first block
+    // would run factory defaults and silently lose the saved sound.
+    inner.shared.snapshot(&mut inner.params);
+    inner.engine.set_params(&inner.params);
     inner.generation = inner.shared.generation();
     inner.latency = inner.engine.latency();
     inner
@@ -532,8 +538,13 @@ unsafe extern "system" fn a_process(this: *mut c_void, data: *mut ProcessData) -
     }
     if !d.process_context.is_null() {
         let ctx = &*d.process_context;
+        // Only trust the tempo field when the host marks it valid.
         let tempo = ctx.tempo as f32;
-        if tempo > 10.0 && tempo < 1000.0 && (tempo - inner.tempo).abs() > 1e-3 {
+        if ctx.state & K_TEMPO_VALID != 0
+            && tempo > 10.0
+            && tempo < 1000.0
+            && (tempo - inner.tempo).abs() > 1e-3
+        {
             inner.tempo = tempo;
             inner.shared.tempo.store(tempo.to_bits(), Ordering::Relaxed);
             inner.engine.set_tempo(tempo);
@@ -1000,6 +1011,37 @@ pub unsafe fn query_for_test(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::stream::MemoryStream;
+
+    #[test]
+    fn state_loaded_before_setup_reaches_the_engine() {
+        // Hosts commonly restore a session before calling setupProcessing.
+        let src = Shared::new();
+        src.set(params::OUT_GAIN, -18.0);
+        src.set(params::AMP_A_MODEL, 5.0);
+        let mut s = MemoryStream::new();
+        unsafe {
+            assert!(crate::shared::save_state(&src, s.as_ptr()));
+            assert!(stream::seek(s.as_ptr(), 0, stream::K_SEEK_SET));
+        }
+
+        let p = Processor::new(Arc::new(Shared::new()));
+        unsafe {
+            assert_eq!(c_set_state(p as *mut c_void, s.as_ptr()), K_RESULT_OK);
+            let mut setup = ProcessSetup {
+                process_mode: K_REALTIME,
+                symbolic_sample_size: K_SAMPLE_32,
+                max_samples_per_block: 256,
+                sample_rate: 48_000.0,
+            };
+            assert_eq!(a_setup_processing(p as *mut c_void, &mut setup), K_RESULT_OK);
+
+            let inner = &*(*p).inner;
+            assert!((inner.params.get(params::OUT_GAIN) + 18.0).abs() < 1e-4);
+            assert_eq!(inner.params.choice(params::AMP_A_MODEL), 5);
+            drop(Box::from_raw(p));
+        }
+    }
 
     #[test]
     fn midi_map_follows_assignment_parameters() {

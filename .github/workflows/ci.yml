@@ -68,6 +68,22 @@ jobs:
           path: dist/AmpForge.vst3
           if-no-files-found: error
 
+  msrv:
+    name: Minimum supported Rust (1.77)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust 1.77
+        uses: dtolnay/rust-toolchain@1.77.0
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Test at MSRV
+        run: cargo test --release --workspace
+
   build-macos:
     name: Build bundle (macOS)
     runs-on: macos-latest
@@ -88,20 +104,17 @@ jobs:
       - name: Build and assemble bundle
         run: |
           set -euo pipefail
-          # build_bundle.sh verifies exports with ELF-style `nm` output, which
-          # does not match Mach-O's leading underscore. The bundle is written
-          # before that check, so accept the script's exit only when the
-          # expected binary really exists.
-          if ! ./scripts/build_bundle.sh; then
-            if [ -f dist/AmpForge.vst3/Contents/MacOS/AmpForge ]; then
-              echo "::warning::build_bundle.sh export check is ELF-specific; Mach-O bundle was assembled"
-            else
-              echo "build_bundle.sh failed before producing a bundle" >&2
-              exit 1
-            fi
-          fi
-          test -f dist/AmpForge.vst3/Contents/MacOS/AmpForge
+          ./scripts/build_bundle.sh
+          BIN="dist/AmpForge.vst3/Contents/MacOS/AmpForge"
+          test -f "$BIN"
           test -f dist/AmpForge.vst3/Contents/moduleinfo.json
+          SYMBOLS="$(nm -gU "$BIN")"
+          for sym in bundleEntry bundleExit GetPluginFactory; do
+            printf '%s\n' "$SYMBOLS" | grep -qE "[ _]$sym$" || {
+              echo "missing exported symbol: $sym" >&2
+              exit 1
+            }
+          done
 
       - name: Upload bundle
         uses: actions/upload-artifact@v4

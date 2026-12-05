@@ -85,8 +85,8 @@ cat > "$CONTENTS/moduleinfo.json" <<JSON
       "Name": "AmpForge",
       "Vendor": "AmpForge Audio",
       "Version": "$VERSION",
-      "Sub Categories": ["Fx", "Distortion"],
-      "Class Flags": 0
+      "Sub Categories": ["Fx", "Distortion", "Guitar", "Amplifier"],
+      "Class Flags": 2
     },
     {
       "CID": "416D70466F7267654374726C30303031",
@@ -94,7 +94,7 @@ cat > "$CONTENTS/moduleinfo.json" <<JSON
       "Name": "AmpForge",
       "Vendor": "AmpForge Audio",
       "Version": "$VERSION",
-      "Class Flags": 0
+      "Class Flags": 2
     }
   ]
 }
@@ -103,7 +103,12 @@ JSON
 # The bundle is only useful if the host can resolve the module entry points.
 if command -v nm >/dev/null 2>&1 && [[ "$OS" != MINGW* && "$OS" != MSYS* && "$OS" != CYGWIN* ]]; then
     SYMBOLS="$(nm -D --defined-only "$DEST" 2>/dev/null || nm -gU "$DEST" 2>/dev/null || true)"
-    for sym in GetPluginFactory ModuleEntry ModuleExit InitDll ExitDll; do
+    REQUIRED="GetPluginFactory ModuleEntry ModuleExit InitDll ExitDll"
+    if [ "$OS" = Darwin ]; then
+        # macOS hosts look for the bundle entry points instead of ModuleEntry.
+        REQUIRED="$REQUIRED bundleEntry bundleExit"
+    fi
+    for sym in $REQUIRED; do
         if ! printf '%s\n' "$SYMBOLS" | grep -qE "[ _]$sym$"; then
             echo "error: '$DEST' does not export $sym" >&2
             exit 1

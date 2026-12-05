@@ -149,8 +149,8 @@ cargo test --release
 - Default oversampling is 4× (`Engine` → `Oversampling`), which is where the
   valve domain sounds best. 2× roughly halves the valve-domain cost; 8× is for
   offline or very fast machines.
-- The cabinet convolver is a zero-latency direct-form FIR with at most 1024
-  taps, so cabinets add no delay.
+- The cabinet convolver is a zero-latency direct-form FIR with at most 2048
+  taps (high sample rates use up to 2044), so cabinets add no delay.
 - The limiter looks ahead inside the current block, so it adds no latency.
 - The only reported latency is the oversampler's, which the host compensates
   automatically. `ampforge tone` prints the render time; on the development VM
@@ -195,7 +195,7 @@ cargo test --release
 
 ## Release checklist
 
-1. `cargo test --release` — all 224 tests pass.
+1. `cargo test --release` — all 230 tests pass.
 2. `./scripts/build_bundle.sh` — bundle builds, exports verified.
 3. `/tmp/abi/abi_harness dist/.../AmpForge.so` — 157 checks pass.
 4. `cargo run --release -p amp-cli -- tone /tmp/check.wav --preset "Recto Modern"`

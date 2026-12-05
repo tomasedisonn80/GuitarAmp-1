@@ -13,7 +13,9 @@
 //! # Threading contract
 //! * [`Engine::prepare`] may allocate. Call it from the setup thread only.
 //! * [`Engine::process`] never allocates, locks or panics on valid input.
-//! * [`Engine::set_params`] is real-time safe (plain copies only).
+//! * [`Engine::set_params`] is real-time safe: it copies plain values, and a
+//!   changed cab/mic combination is rebuilt from preallocated buffers without
+//!   allocating.
 
 #![deny(unsafe_code)]
 #![forbid(missing_docs)]
