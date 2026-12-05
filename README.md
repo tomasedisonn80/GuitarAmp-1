@@ -163,11 +163,16 @@ cargo run --release -p amp-cli -- presets --category Metal
 cargo run --release -p amp-cli -- info "Recto Modern"
 cargo run --release -p amp-cli -- tone out.wav --note 82 --seconds 4 --preset "Recto Modern"
 cargo run --release -p amp-cli -- render --preset "Recto Modern" in.wav out.wav --gain -3
+cargo run --release -p amp-cli -- loudness --preset "Recto Modern"
+cargo run --release -p amp-cli -- check
 ```
 
 `tone` synthesises a Karplus–Strong pluck so you can audition presets with no
 input file. `render` reads a PCM WAV and writes 24-bit PCM WAV. Both print the
-peak, RMS and real-time factor.
+peak, RMS and real-time factor. `loudness` reports BS.1770-style integrated
+LUFS and true peak for any preset or WAV file, and `check` renders the whole
+factory bank, prints every preset's LKFS, peak and limiter gain reduction, and
+fails if a preset leaves its declared loudness window.
 
 ## Project layout
 
@@ -183,6 +188,7 @@ amp-core/
   src/dynfx.rs        gate, four compressors, tape saturator
   src/eqfx.rs         3-band EQ plus HP/LP, four wah models
   src/master.rs       width, mono bass, causal peak limiter, output trim
+  src/loudness.rs     BS.1770 K-weighted integrated loudness and true peak
   src/dsp/            filters, saturation, oversampling, convolution, WAV
   src/preset/         eight preset banks, 155 sounds
 amp-vst3/
@@ -203,10 +209,10 @@ docs/                 architecture, preset catalogue, build guide
 cargo test --release
 ```
 
-The workspace suite currently runs **232 tests** — 178 engine unit tests, 6
+The workspace suite currently runs **240 tests** — 186 engine unit tests, 6
 engine integration tests, 9 audio-quality measurements and 39 VST3/ABI tests —
 covering DSP behaviour, the full chain at several sample rates and block sizes,
-aliasing and harmonic integrity, preset loudness, parameter automation,
+aliasing and harmonic integrity, the preset loudness contract, parameter automation,
 bus layouts, state round-trips, live controller→processor edits and a
 complete host load.
 
@@ -239,6 +245,10 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design,
 - **One engine, two front ends.** The VST3 and the CLI drive the same
   `amp-core::Engine`, so an offline render is the same signal path the DAW
   hears.
+- **Level-consistent factory bank.** All 155 presets are measured with a
+  BS.1770-style K-weighted loudness meter. 143 sit inside a 3 LU window around
+  a −14 LUFS target; 12 naturally dynamic acoustic and bass patches are
+  documented exceptions rather than accidental level mismatches.
 
 ## Limitations
 
@@ -248,9 +258,11 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design,
 - Cabinets are synthesised; loading external IR files is not implemented.
 - The build script assembles Linux, macOS and Windows bundle layouts, but only
   the Linux build is exercised in this repository's test environment.
-- Presets are peak-matched to 0.70 rather than loudness-normalised. Clean and
-  ambient sounds intentionally sit lower in RMS than limited high-gain sounds;
-  each preset's Output Level is a musical trim, not a loudness target.
+- Preset loudness is normalised to a −14 LUFS integrated target with a
+  ±1.5 LU window and a 0.70 sample-peak ceiling. Twelve acoustic and bass
+  patches are deliberately quieter exceptions, documented in
+  [docs/PRESETS.md](docs/PRESETS.md); clean/ambient sounds sit toward the lower
+  edge of the window while high-gain and lead sounds sit toward the upper edge.
 - Presets are local factory programs; there is no cloud sync or preset store.
 
 ## Licence

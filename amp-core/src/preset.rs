@@ -97,6 +97,31 @@ pub const fn c(s: &'static str) -> PVal {
     PVal::C(s)
 }
 
+/// Loudness contract of a factory preset.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum LoudnessClass {
+    /// Must render inside the library's target window.
+    Standard,
+    /// Deliberately quieter than the window, with a documented reason.
+    Quiet {
+        /// Quietest integrated loudness this preset may read.
+        min_lufs: f32,
+        /// Highest integrated loudness this preset may read.
+        max_lufs: f32,
+        /// Why this sound is deliberately outside the standard window.
+        reason: &'static str,
+    },
+}
+
+/// Target integrated loudness for the standard part of the library.
+pub const LOUDNESS_TARGET_LUFS: f32 = -14.0;
+/// Allowed deviation from the target for non-exempt presets.
+pub const LOUDNESS_WINDOW_LU: f32 = 1.5;
+/// Lower bound of the standard loudness window.
+pub const LOUDNESS_MIN_LUFS: f32 = LOUDNESS_TARGET_LUFS - LOUDNESS_WINDOW_LU;
+/// Upper bound of the standard loudness window.
+pub const LOUDNESS_MAX_LUFS: f32 = LOUDNESS_TARGET_LUFS + LOUDNESS_WINDOW_LU;
+
 /// One factory preset.
 #[derive(Clone, Copy, Debug)]
 pub struct Preset {
@@ -108,6 +133,8 @@ pub struct Preset {
     pub description: &'static str,
     /// Sparse parameter values.
     pub values: &'static [(&'static str, PVal)],
+    /// Loudness contract (standard window or a documented quiet exception).
+    pub loudness: LoudnessClass,
 }
 
 impl Preset {
@@ -146,6 +173,21 @@ impl Preset {
     pub fn is_empty(&self) -> bool {
         self.values.is_empty()
     }
+
+    /// Integrated-loudness range this preset must satisfy.
+    pub fn loudness_bounds(&self) -> (f32, f32) {
+        match self.loudness {
+            LoudnessClass::Standard => (LOUDNESS_MIN_LUFS, LOUDNESS_MAX_LUFS),
+            LoudnessClass::Quiet {
+                min_lufs, max_lufs, ..
+            } => (min_lufs, max_lufs),
+        }
+    }
+
+    /// `true` when this preset is a documented loudness exception.
+    pub fn is_loudness_exception(&self) -> bool {
+        matches!(self.loudness, LoudnessClass::Quiet { .. })
+    }
 }
 
 macro_rules! preset {
@@ -155,6 +197,27 @@ macro_rules! preset {
             category: $crate::preset::PresetCategory::$cat,
             description: $desc,
             values: &[ $( ($k, $v) ),* ],
+            loudness: $crate::preset::LoudnessClass::Standard,
+        }
+    };
+}
+
+/// A preset that is deliberately quieter than the standard window.
+///
+/// The reason is part of the preset data and is checked against the measured
+/// loudness, so an exception cannot silently become an accident.
+macro_rules! preset_quiet {
+    ($name:literal, $cat:ident, $desc:literal, $min_lufs:literal, $max_lufs:literal, $reason:literal, [ $( ($k:literal, $v:expr) ),* $(,)? ]) => {
+        $crate::preset::Preset {
+            name: $name,
+            category: $crate::preset::PresetCategory::$cat,
+            description: $desc,
+            values: &[ $( ($k, $v) ),* ],
+            loudness: $crate::preset::LoudnessClass::Quiet {
+                min_lufs: $min_lufs,
+                max_lufs: $max_lufs,
+                reason: $reason,
+            },
         }
     };
 }

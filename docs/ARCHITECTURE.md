@@ -72,6 +72,7 @@ peak. The engine never lets NaNs escape into the host.
 | `amp-core/src/dynfx.rs` | Gate, four compressor models, tape saturator |
 | `amp-core/src/eqfx.rs` | Three-band EQ, HP/LP and four wah models |
 | `amp-core/src/master.rs` | Stereo width, mono bass, look-ahead limiter, output trim |
+| `amp-core/src/loudness.rs` | BS.1770-style K-weighted integrated loudness and true peak (offline meter) |
 | `amp-core/src/dsp/` | Biquads, saturation, oversampling, convolution, WAV I/O, math |
 | `amp-core/src/params.rs` | The 173-entry parameter table and conversions |
 | `amp-core/src/preset/` | Eight preset banks, 155 factory sounds |
@@ -195,6 +196,13 @@ The master path is width → dry/wet → DC blocker → limiter → output trim.
   milliseconds, so it always changes the delivered level instead of merely
   driving the limiter harder. A final clamp guarantees the output never exceeds
   0 dBFS.
+
+`amp-core::loudness` is a separate offline analysis path, not part of real-time
+processing. It implements the ITU-R BS.1770 K-weighting filters from their
+analog prototypes at the render sample rate, 400 ms blocks with 100 ms hops,
+absolute and relative gating, and a 4× oversampled true-peak estimate. The
+factory preset contract, `ampforge check` and the quality suite all use this
+meter; see [PRESETS.md](PRESETS.md) for the target and exceptions.
 
 ## The VST3 layer
 

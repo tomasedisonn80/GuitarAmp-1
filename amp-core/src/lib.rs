@@ -28,6 +28,7 @@ pub mod drive;
 pub mod dsp;
 pub mod dynfx;
 pub mod eqfx;
+pub mod loudness;
 pub mod master;
 pub mod modfx;
 pub mod params;
@@ -36,6 +37,7 @@ pub mod reverb;
 pub mod timefx;
 
 pub use chain::{Engine, EngineInfo, PrepareCtx};
+pub use loudness::{integrated_lufs, measure, true_peak_db, Loudness};
 pub use params::{ParamId, ParamInfo, Params, PARAM_COUNT, PARAM_INFO};
 pub use preset::{presets, Preset, PresetCategory};
 

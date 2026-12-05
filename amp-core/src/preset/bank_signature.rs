@@ -47,7 +47,7 @@ pub static BANK: &[Preset] = &[
             ("Reverb Size", n(45.0)),
             ("Reverb Decay", n(35.0)),
             ("Reverb Mix", n(14.0)),
-            ("Output Level", n(-2.1)),
+            ("Output Level", n(-5.20)),
             ("Cab A Level", n(-4.0)),
         ]
     ),
@@ -88,8 +88,8 @@ pub static BANK: &[Preset] = &[
             ("Cab A Mic", c("SM57")),
             ("Cab A Mic Position", n(4.5)),
             ("Cab A Room", n(8.0)),
-            ("Output Level", n(-2.1)),
-            ("Cab A Level", n(-8.2)),
+            ("Output Level", n(-9.40)),
+            ("Cab A Level", n(-9.50)),
         ]
     ),
     preset!(
@@ -127,8 +127,8 @@ pub static BANK: &[Preset] = &[
             ("Cab A Model", c("2x12 Greenback")),
             ("Cab A Mic", c("MD421")),
             ("Cab A Room", n(10.0)),
-            ("Output Level", n(-2.1)),
-            ("Cab A Level", n(-9.9)),
+            ("Output Level", n(-8.90)),
+            ("Cab A Level", n(-10.30)),
         ]
     ),
     preset!(
@@ -167,7 +167,7 @@ pub static BANK: &[Preset] = &[
             ("Cab A Model", c("2x12 Alnico")),
             ("Cab A Mic", c("U87")),
             ("Cab A Room", n(20.0)),
-            ("Output Level", n(-2.1)),
+            ("Output Level", n(-7.10)),
             ("Cab A Level", n(-5.0)),
         ]
     ),
@@ -205,7 +205,7 @@ pub static BANK: &[Preset] = &[
             ("Cab A Model", c("1x12 Deluxe")),
             ("Cab A Mic", c("R121")),
             ("Cab A Room", n(12.0)),
-            ("Output Level", n(-2.1)),
+            ("Output Level", n(-8.90)),
             ("Cab A Level", n(-4.5)),
         ]
     ),
@@ -242,7 +242,7 @@ pub static BANK: &[Preset] = &[
             ("Cab A Mic", c("SM57")),
             ("Cab A Mic Position", n(5.5)),
             ("Cab A Room", n(10.0)),
-            ("Output Level", n(-2.1)),
+            ("Output Level", n(-10.20)),
             ("Cab A Level", n(-1.8)),
         ]
     ),
@@ -276,8 +276,8 @@ pub static BANK: &[Preset] = &[
             ("Cab A Model", c("1x12 Deluxe")),
             ("Cab A Mic", c("R121")),
             ("Cab A Room", n(8.0)),
-            ("Output Level", n(-2.1)),
-            ("Cab A Level", n(-9.8)),
+            ("Output Level", n(-9.60)),
+            ("Cab A Level", n(-10.30)),
         ]
     ),
     preset!(
@@ -319,7 +319,7 @@ pub static BANK: &[Preset] = &[
             ("Cab A Model", c("2x12 Open Back")),
             ("Cab A Mic", c("U87")),
             ("Cab A Room", n(18.0)),
-            ("Output Level", n(-2.1)),
+            ("Output Level", n(-7.00)),
             ("Cab A Level", n(-3.8)),
         ]
     ),
@@ -360,7 +360,7 @@ pub static BANK: &[Preset] = &[
             ("Cab A Model", c("4x12 Vintage 30")),
             ("Cab A Mic", c("SM57")),
             ("Cab A Room", n(14.0)),
-            ("Output Level", n(-2.1)),
+            ("Output Level", n(-10.40)),
             ("Cab A Level", n(-12.0)),
         ]
     ),
@@ -400,7 +400,7 @@ pub static BANK: &[Preset] = &[
             ("Cab A Model", c("2x12 Alnico")),
             ("Cab A Mic", c("R121")),
             ("Cab A Room", n(22.0)),
-            ("Output Level", n(-2.1)),
+            ("Output Level", n(-13.10)),
             ("Cab A Level", n(-10.0)),
         ]
     ),
@@ -433,7 +433,7 @@ pub static BANK: &[Preset] = &[
             ("Cab A Model", c("1x12 Deluxe")),
             ("Cab A Mic", c("MD421")),
             ("Cab A Room", n(16.0)),
-            ("Output Level", n(-2.1)),
+            ("Output Level", n(-7.20)),
             ("Cab A Level", n(-14.0)),
         ]
     ),
@@ -467,7 +467,7 @@ pub static BANK: &[Preset] = &[
             ("Cab A Model", c("4x12 Creamback")),
             ("Cab A Mic", c("R121")),
             ("Cab A Room", n(18.0)),
-            ("Output Level", n(-2.1)),
+            ("Output Level", n(-7.10)),
             ("Cab A Level", n(-14.0)),
         ]
     ),

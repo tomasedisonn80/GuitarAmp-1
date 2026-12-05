@@ -75,6 +75,7 @@ struct Rendered {
     peak: f32,
     rms: f32,
     finite: bool,
+    min_gr: f32,
 }
 
 impl Rendered {
@@ -123,6 +124,7 @@ fn render_with(
     let mut peak = 0.0f32;
     let mut sum_sq = 0.0f64;
     let mut finite = true;
+    let mut min_gr = 0.0f32;
     let mut pos = 0usize;
     while pos < frames {
         let n = block.min(frames - pos);
@@ -131,6 +133,7 @@ fn render_with(
             br[i] = *input.1.get(pos + i).unwrap_or(&0.0);
         }
         e.process(&mut bl[..n], &mut br[..n]);
+        min_gr = min_gr.min(e.limiter_reduction_db());
         for i in 0..n {
             let (a, b) = (bl[i], br[i]);
             if !a.is_finite() || !b.is_finite() {
@@ -153,6 +156,7 @@ fn render_with(
         peak,
         rms: (sum_sq / count).sqrt() as f32,
         finite,
+        min_gr,
     }
 }
 
@@ -181,7 +185,6 @@ fn goertzel(x: &[f32], sr: f32, freq: f32) -> f32 {
 fn db(x: f32) -> f32 {
     20.0 * x.max(1e-12).log10()
 }
-
 
 fn correlation(a: &[f32], b: &[f32]) -> f32 {
     let n = a.len().min(b.len());
@@ -409,7 +412,10 @@ fn parameter_sweeps_do_not_click() {
         e.process(&mut bl, &mut br);
         for i in 0..n {
             let (a, b) = (bl[i], br[i]);
-            assert!(a.is_finite() && b.is_finite(), "non-finite during automation");
+            assert!(
+                a.is_finite() && b.is_finite(),
+                "non-finite during automation"
+            );
             peak = peak.max(a.abs()).max(b.abs());
             max_jump = max_jump.max((a - prev_l).abs()).max((b - prev_r).abs());
             prev_l = a;
@@ -439,32 +445,134 @@ fn preset_loudness_is_consistent() {
     let (input_l, input_r) = pluck(sr as usize, sr as f32, 52.0);
     let mut peaks = Vec::new();
     let mut crests = Vec::new();
+    let mut standard_lkfs = Vec::new();
+    let mut exceptions = Vec::new();
+    let mut by_name = Vec::new();
     for p in all {
-        let out = render_with(p.name, sr, 256, &(input_l.clone(), input_r.clone()), &[], None);
+        let out = render_with(
+            p.name,
+            sr,
+            256,
+            &(input_l.clone(), input_r.clone()),
+            &[],
+            None,
+        );
         assert!(out.finite, "{} produced non-finite output", p.name);
+        let loud = amp_core::loudness::measure(&out.l, &out.r, sr as f32);
         peaks.push((p.name, out.peak, out.crest_db()));
         crests.push(out.crest_db());
+        by_name.push((p.name, loud.integrated_lufs));
+        if let preset::LoudnessClass::Quiet {
+            min_lufs,
+            max_lufs,
+            reason,
+        } = p.loudness
+        {
+            assert!(
+                min_lufs < max_lufs && max_lufs < preset::LOUDNESS_MIN_LUFS,
+                "{} has an invalid quiet-exception range {:.1}..{:.1} LUFS",
+                p.name,
+                min_lufs,
+                max_lufs
+            );
+            assert!(
+                !reason.trim().is_empty(),
+                "{} is a quiet exception without a documented reason",
+                p.name
+            );
+            exceptions.push((p.name, loud.integrated_lufs));
+        } else {
+            standard_lkfs.push((p.name, loud.integrated_lufs));
+        }
+        let (min_lufs, max_lufs) = p.loudness_bounds();
+        assert!(
+            (min_lufs..=max_lufs).contains(&loud.integrated_lufs),
+            "{} reads {:.1} LUFS, outside its declared {:.1}..{:.1} LUFS window",
+            p.name,
+            loud.integrated_lufs,
+            min_lufs,
+            max_lufs
+        );
+        assert!(
+            out.peak <= 0.702,
+            "{} peaks at {:.3}, above the 0.70 ceiling",
+            p.name,
+            out.peak
+        );
+        assert!(
+            out.min_gr >= -4.5,
+            "{} limiter works {:.1} dB, beyond the -4.5 dB guideline",
+            p.name,
+            out.min_gr
+        );
+        assert!(
+            out.peak > 0.02,
+            "{} is effectively silent after loudness calibration",
+            p.name
+        );
     }
-    let outside: Vec<_> = peaks
+    let outside: Vec<_> = standard_lkfs
         .iter()
-        .filter(|(_, peak, _)| *peak < 0.60 || *peak > 0.75)
+        .filter(|(_, lkfs)| *lkfs < preset::LOUDNESS_MIN_LUFS || *lkfs > preset::LOUDNESS_MAX_LUFS)
         .collect();
-    for (name, peak, crest) in &outside {
-        println!("outside window: {name} peak {peak:.3} crest {crest:.1} dB");
-    }
+    let std_min = standard_lkfs
+        .iter()
+        .map(|(_, v)| *v)
+        .fold(f32::INFINITY, f32::min);
+    let std_max = standard_lkfs
+        .iter()
+        .map(|(_, v)| *v)
+        .fold(f32::NEG_INFINITY, f32::max);
     let mut sorted_crest = crests.clone();
     sorted_crest.sort_by(|a, b| a.partial_cmp(b).unwrap());
     let median_crest = sorted_crest[sorted_crest.len() / 2];
     println!(
-        "presets: {} rendered, peak {:.3}..{:.3}, median crest {:.1} dB",
+        "presets: {} rendered, standard spread {:.1} LU ({:.1}..{:.1} LUFS), {} documented quiet exceptions, peak {:.3}..{:.3}, median crest {:.1} dB",
         peaks.len(),
+        std_max - std_min,
+        std_min,
+        std_max,
+        exceptions.len(),
         peaks.iter().map(|p| p.1).fold(f32::INFINITY, f32::min),
         peaks.iter().map(|p| p.1).fold(0.0, f32::max),
         median_crest
     );
+    for (name, lkfs) in &exceptions {
+        println!("quiet exception: {name} at {lkfs:.1} LUFS");
+    }
     assert!(
         outside.is_empty(),
-        "presets outside the calibrated 0.60..0.75 peak window: {outside:?}"
+        "presets outside the {:.1}..{:.1} LUFS window: {outside:?}",
+        preset::LOUDNESS_MIN_LUFS,
+        preset::LOUDNESS_MAX_LUFS
+    );
+    assert!(
+        std_max - std_min <= preset::LOUDNESS_WINDOW_LU * 2.0,
+        "library loudness spread {:.1} LU exceeds the {:.1} LU window",
+        std_max - std_min,
+        preset::LOUDNESS_WINDOW_LU * 2.0
+    );
+    assert!(
+        exceptions.len() * 100 <= all.len() * 10,
+        "too many loudness exceptions: {} of {} presets",
+        exceptions.len(),
+        all.len()
+    );
+    // A high-gain patch must still sit forward of a clean patch: the window
+    // preserves musical relative level instead of flattening the whole bank.
+    let metal = by_name
+        .iter()
+        .find(|(name, _)| *name == "Recto Modern")
+        .map(|(_, lkfs)| *lkfs)
+        .expect("Recto Modern missing");
+    let clean = by_name
+        .iter()
+        .find(|(name, _)| *name == "Twin Clean")
+        .map(|(_, lkfs)| *lkfs)
+        .expect("Twin Clean missing");
+    assert!(
+        metal - clean >= 0.8,
+        "high-gain patch lost its forward level: Recto {metal:.1} LUFS vs Twin Clean {clean:.1} LUFS"
     );
     assert!(
         median_crest > 6.0,
@@ -480,15 +588,18 @@ fn preset_loudness_is_consistent() {
 fn stereo_width_mono_bass_and_phase() {
     let sr = 48_000u32;
     let (pl, pr) = pluck(sr as usize, sr as f32, 52.0);
-    let base = [
-        (P::REV_ON, 0.0),
-        (P::DLY_ON, 0.0),
-        (P::MOD_ON, 0.0),
-    ];
+    let base = [(P::REV_ON, 0.0), (P::DLY_ON, 0.0), (P::MOD_ON, 0.0)];
 
     let mut ov0 = base.to_vec();
     ov0.push((P::OUT_WIDTH, 0.0));
-    let mono = render_with("Recto Modern", sr, 256, &(pl.clone(), pr.clone()), &ov0, None);
+    let mono = render_with(
+        "Recto Modern",
+        sr,
+        256,
+        &(pl.clone(), pr.clone()),
+        &ov0,
+        None,
+    );
     // Width is smoothed from its reset value over ~20 ms, so measure after
     // the control has settled rather than during the first block.
     let settle = sr as usize / 2;
@@ -505,10 +616,7 @@ fn stereo_width_mono_bass_and_phase() {
         .fold(0.0f32, |a, (x, y)| a.max((x - y).abs()));
     println!("stereo: width 0 side {side0:.4}, width 200 side {side200:.4}");
     assert!(side0 < 1e-5, "width 0 did not collapse to mono: {side0}");
-    assert!(
-        side200 > 0.05,
-        "width 200 did not widen: {side200}"
-    );
+    assert!(side200 > 0.05, "width 200 did not widen: {side200}");
 
     // Mono bass: isolate the master bus (amp and cab off) and feed a deliberately
     // stereo 60 Hz tone. With `Mono Below` high, the low band must be identical
@@ -539,7 +647,14 @@ fn stereo_width_mono_bass_and_phase() {
     let run_low = |mono_hz: f32| {
         let mut ov = mute.to_vec();
         ov.push((P::ENG_MONO_BASS, mono_hz));
-        render_with("Twin Clean", sr, 512, &(low_l.clone(), low_r.clone()), &ov, None)
+        render_with(
+            "Twin Clean",
+            sr,
+            512,
+            &(low_l.clone(), low_r.clone()),
+            &ov,
+            None,
+        )
     };
     let mono_bass = run_low(500.0);
     let no_mono = run_low(20.0);
@@ -553,10 +668,7 @@ fn stereo_width_mono_bass_and_phase() {
     let sb = side_at_60(&mono_bass);
     let sn = side_at_60(&no_mono);
     println!("mono bass: 60 Hz side with mono {sb:.5}, without {sn:.5}");
-    assert!(
-        sn > 0.02,
-        "stereo probe produced no low side signal: {sn}"
-    );
+    assert!(sn > 0.02, "stereo probe produced no low side signal: {sn}");
     assert!(
         sb < sn * 0.2,
         "mono-bass did not correlate lows: {sb} vs {sn}"
@@ -568,7 +680,14 @@ fn stereo_width_mono_bass_and_phase() {
     phase0.push((P::CAB_A_PHASE, 0.0));
     let mut phase1 = base.to_vec();
     phase1.push((P::CAB_A_PHASE, 1.0));
-    let a = render_with("Recto Modern", sr, 256, &(ml.clone(), mr.clone()), &phase0, None);
+    let a = render_with(
+        "Recto Modern",
+        sr,
+        256,
+        &(ml.clone(), mr.clone()),
+        &phase0,
+        None,
+    );
     let b = render_with("Recto Modern", sr, 256, &(ml, mr), &phase1, None);
     let skip = sr as usize / 5;
     let corr = correlation(&a.l[skip..], &b.l[skip..]);

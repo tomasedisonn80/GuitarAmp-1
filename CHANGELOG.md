@@ -4,6 +4,31 @@ All notable changes to AmpForge are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- BS.1770-style integrated-loudness meter in `amp-core`: K-weighting derived
+  from the analog prototypes, 400 ms blocks with 100 ms hops, absolute and
+  relative gating, and 4× oversampled true peak. Pure Rust, no new crates.
+- `ampforge loudness` measures any factory preset or PCM WAV file; `ampforge
+  check` now prints per-preset LKFS and true peak plus the library spread.
+
+### Changed
+
+- The 155 factory presets are loudness-calibrated to a −14 LUFS target with a
+  ±1.5 LU standard window instead of a peak-only match. The standard bank spans
+  3.0 LU; twelve naturally dynamic acoustic/bass patches are declared quiet
+  exceptions next to their preset data, with the reasons documented.
+- `ampforge check` fails on an out-of-window preset, a peak above 0.70, or
+  more than −4.5 dB of limiter gain reduction. The quality suite enforces the
+  same contract, including relative level between high-gain and clean patches.
+- Preset gain staging was corrected where pre-limiter levels were leaning on
+  the limiter (Matchless Halo, Surf 1962, Static Prayer, Scratching Post and
+  others); amp drive was not changed.
+- Documentation now describes the loudness contract, the measurement and the
+  exceptions instead of the old peak-only claim; test counts are current.
+
 ## [1.0.0] - 2026-12-05
 
 First public release. AmpForge is a complete guitar amplifier and effects

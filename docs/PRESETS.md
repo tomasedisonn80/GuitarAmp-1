@@ -1,8 +1,8 @@
 # Factory presets
 
 AmpForge ships **155 factory presets** across 11 populated categories. They
-are real, mix-ready starting points: each one is gain-staged to a 0.70 peak, uses
-a specific amp/cab/mic combination and only the effects that the sound needs.
+are real, mix-ready starting points: each one is loudness-calibrated, uses a
+specific amp/cab/mic combination and only the effects that the sound needs.
 
 The same list is available in the plug-in's program menu and from the CLI:
 
@@ -11,7 +11,50 @@ ampforge presets
 ampforge presets --category Metal
 ampforge info "Recto Modern"
 ampforge tone /tmp/recto.wav --preset "Recto Modern"
+ampforge loudness --preset "Recto Modern"
+ampforge check
 ```
+
+## Loudness contract
+
+Every factory preset is measured with the same BS.1770-style meter: K-weighting,
+400 ms blocks with 100 ms hops, an absolute −70 LUFS gate and a −10 LU relative
+gate, summed across both channels, plus a 4× oversampled true-peak estimate.
+The calibration signal is the CLI's one-second Karplus–Strong pluck at 48 kHz,
+so `ampforge check` and the quality suite measure the same performance.
+
+- **Target:** −14.0 LUFS integrated.
+- **Standard window:** −15.5 … −12.5 LUFS (143 presets).
+- **Peak ceiling:** 0.70 sample peak, with limiter gain reduction no deeper
+  than −4.5 dB.
+- **Relative character:** clean and ambient sounds sit toward the lower edge of
+  the window; crunch, rock, metal and lead sounds sit toward the upper edge, so
+  a high-gain patch still reads forward without flattening the bank.
+
+Twelve naturally dynamic patches are deliberate, documented exceptions. They
+are declared in the preset data with `preset_quiet!`, so a new measurement
+cannot silently drift: the reason lives next to the preset, not in a test
+allow-list.
+
+| Quiet exception | Integrated | Why |
+| --- | ---: | --- |
+| Acoustic DI | −20.3 LUFS | Pick transients need the headroom; no amp compression to hide behind |
+| Dreadnought Air | −20.2 LUFS | A close-miked dreadnought is intentionally dynamic |
+| Fingerstyle Air | −19.5 LUFS | Fingerstyle detail lives in the transients |
+| Nashville High-Strung | −19.1 LUFS | High-strung acoustic sparkle needs transient room |
+| Piezo Stage DI | −18.3 LUFS | A stage DI with natural pick dynamics |
+| Flip-Top Bass | −17.8 LUFS | Bass fundamental and transients need headroom |
+| Acoustic Ambient | −17.7 LUFS | An ambient bed is meant to sit under the guitar |
+| Upright Noir | −17.3 LUFS | Woody, dynamic upright bass with audible finger noise |
+| Bass DI Clean | −17.1 LUFS | Clean bass headroom; forcing it louder pumps the limiter |
+| Bass Foundation | −16.8 LUFS | Deep bass fundamental needs room to breathe |
+| Bass Chorus | −16.4 LUFS | Chorus bass keeps its low-end dynamics |
+| Piezo Warmth | −16.0 LUFS | Warm piezo attack needs the extra transient room |
+
+`ampforge check` prints each preset's LKFS, true peak, sample peak, RMS, crest
+factor and limiter reduction, then the library spread and the exception count.
+It exits non-zero when a preset leaves its declared range, exceeds the peak
+ceiling or leans harder than −4.5 dB on the limiter.
 
 ## Categories
 

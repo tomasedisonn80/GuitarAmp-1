@@ -31,7 +31,7 @@ pub static BANK: &[Preset] = &[
             ("Reverb", n(1.0)),
             ("Reverb Model", c("Spring")),
             ("Reverb Mix", n(16.0)),
-            ("Output Level", n(-2.1)),
+            ("Output Level", n(-9.50)),
             ("Cab A Level", n(-5.7)),
         ]
     ),
@@ -62,7 +62,7 @@ pub static BANK: &[Preset] = &[
             ("Comp Threshold", n(-24.0)),
             ("Comp Ratio", n(2.0)),
             ("Comp Mix", n(70.0)),
-            ("Output Level", n(1.27)),
+            ("Output Level", n(0.47)),
             ("Cab A Level", n(0.0)),
         ]
     ),
@@ -84,7 +84,7 @@ pub static BANK: &[Preset] = &[
             ("Cab A Model", c("1x12 Deluxe")),
             ("Cab A Mic", c("SM57")),
             ("Cab A Mic Position", n(5.5)),
-            ("Output Level", n(-2.1)),
+            ("Output Level", n(-11.30)),
             ("Cab A Level", n(-10.0)),
         ]
     ),
@@ -109,7 +109,7 @@ pub static BANK: &[Preset] = &[
             ("Reverb", n(1.0)),
             ("Reverb Model", c("Plate")),
             ("Reverb Mix", n(8.0)),
-            ("Output Level", n(-2.1)),
+            ("Output Level", n(-10.50)),
             ("Cab A Level", n(-5.4)),
         ]
     ),
@@ -149,7 +149,7 @@ pub static BANK: &[Preset] = &[
             ("Reverb Size", n(45.0)),
             ("Reverb Decay", n(40.0)),
             ("Reverb Mix", n(12.0)),
-            ("Output Level", n(-2.1)),
+            ("Output Level", n(-10.00)),
             ("Cab A Level", n(-3.8)),
         ]
     ),
@@ -187,7 +187,7 @@ pub static BANK: &[Preset] = &[
             ("Reverb Size", n(45.0)),
             ("Reverb Decay", n(42.0)),
             ("Reverb Mix", n(16.0)),
-            ("Output Level", n(-2.1)),
+            ("Output Level", n(-9.50)),
             ("Cab A Level", n(-4.4)),
         ]
     ),
@@ -217,7 +217,7 @@ pub static BANK: &[Preset] = &[
             ("Reverb Decay", n(38.0)),
             ("Reverb Pre-Delay", n(12.0)),
             ("Reverb Mix", n(20.0)),
-            ("Output Level", n(-2.1)),
+            ("Output Level", n(-11.30)),
             ("Cab A Level", n(-8.9)),
         ]
     ),
@@ -253,7 +253,7 @@ pub static BANK: &[Preset] = &[
             ("Reverb", n(1.0)),
             ("Reverb Model", c("Plate")),
             ("Reverb Mix", n(8.0)),
-            ("Output Level", n(-2.1)),
+            ("Output Level", n(-10.30)),
             ("Cab A Level", n(-4.0)),
         ]
     ),
@@ -286,7 +286,7 @@ pub static BANK: &[Preset] = &[
             ("Reverb", n(1.0)),
             ("Reverb Model", c("Room")),
             ("Reverb Mix", n(9.0)),
-            ("Output Level", n(-2.1)),
+            ("Output Level", n(-10.40)),
             ("Cab A Level", n(-13.0)),
         ]
     ),
@@ -327,7 +327,7 @@ pub static BANK: &[Preset] = &[
             ("Reverb", n(1.0)),
             ("Reverb Model", c("Plate")),
             ("Reverb Mix", n(7.0)),
-            ("Output Level", n(-2.1)),
+            ("Output Level", n(-11.40)),
             ("Cab A Level", n(-1.6)),
         ]
     ),
@@ -366,7 +366,7 @@ pub static BANK: &[Preset] = &[
             ("Reverb", n(1.0)),
             ("Reverb Model", c("Room")),
             ("Reverb Mix", n(6.0)),
-            ("Output Level", n(-2.1)),
+            ("Output Level", n(-4.00)),
             ("Cab A Level", n(0.0)),
         ]
     ),
@@ -412,7 +412,7 @@ pub static BANK: &[Preset] = &[
             ("EQ", n(1.0)),
             ("EQ High Gain", n(1.5)),
             ("EQ High Freq", n(3500.0)),
-            ("Output Level", n(-2.1)),
+            ("Output Level", n(-9.50)),
             ("Cab A Level", n(0.0)),
         ]
     ),
@@ -454,14 +454,17 @@ pub static BANK: &[Preset] = &[
             ("Tape Drive", n(3.0)),
             ("Tape Tone", n(6.0)),
             ("Tape Mix", n(100.0)),
-            ("Output Level", n(-1.37)),
+            ("Output Level", n(-9.37)),
             ("Cab A Level", n(0.0)),
         ]
     ),
-    preset!(
+    preset_quiet!(
         "Bass Foundation",
         Clean,
         "A deep, compressed bass clean that sits under a mix without mud.",
+        -17.6,
+        -16.0,
+        "Bass fundamental and transients need headroom; forcing this into the window would audibly pump the limiter.",
         [
             ("Amp A Model", c("Hiwatt DR103")),
             ("Amp A Channel", c("Clean")),
@@ -527,8 +530,8 @@ pub static BANK: &[Preset] = &[
             ("Reverb Size", n(55.0)),
             ("Reverb Decay", n(45.0)),
             ("Reverb Mix", n(15.0)),
-            ("Output Level", n(-2.1)),
-            ("Cab A Level", n(-2.5)),
+            ("Output Level", n(-11.60)),
+            ("Cab A Level", n(-3.5)),
         ]
     ),
     preset!(
@@ -562,7 +565,7 @@ pub static BANK: &[Preset] = &[
             ("Reverb", n(1.0)),
             ("Reverb Model", c("Plate")),
             ("Reverb Mix", n(11.0)),
-            ("Output Level", n(-2.1)),
+            ("Output Level", n(-10.50)),
             ("Cab A Level", n(-10.9)),
         ]
     ),
@@ -599,8 +602,8 @@ pub static BANK: &[Preset] = &[
             ("Reverb Damping", n(40.0)),
             ("Reverb Pre-Delay", n(8.0)),
             ("Reverb Mix", n(30.0)),
-            ("Output Level", n(-2.1)),
-            ("Cab A Level", n(-2.1)),
+            ("Output Level", n(-9.00)),
+            ("Cab A Level", n(-3.10)),
         ]
     ),
     preset!(
@@ -638,7 +641,7 @@ pub static BANK: &[Preset] = &[
             ("Reverb", n(1.0)),
             ("Reverb Model", c("Room")),
             ("Reverb Mix", n(13.0)),
-            ("Output Level", n(-2.1)),
+            ("Output Level", n(-10.90)),
             ("Cab A Level", n(-2.9)),
         ]
     ),
@@ -683,7 +686,7 @@ pub static BANK: &[Preset] = &[
             ("Reverb", n(1.0)),
             ("Reverb Model", c("Plate")),
             ("Reverb Mix", n(12.0)),
-            ("Output Level", n(0.92)),
+            ("Output Level", n(-2.58)),
             ("Cab A Level", n(0.0)),
         ]
     ),

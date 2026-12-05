@@ -7,10 +7,13 @@ use super::{c, n, Preset};
 
 /// Acoustic, bass and country.
 pub static BANK: &[Preset] = &[
-    preset!(
+    preset_quiet!(
         "Acoustic DI",
         Acoustic,
         "Piezo-friendly: no amp colour, just compression, notch and air.",
+        -21.1,
+        -19.5,
+        "Naturally dynamic acoustic source; the pick transients need this headroom.",
         [
             ("Amp A", n(0.0)),
             ("Cab A", n(0.0)),
@@ -33,14 +36,17 @@ pub static BANK: &[Preset] = &[
             ("Reverb", n(1.0)),
             ("Reverb Model", c("Room")),
             ("Reverb Mix", n(14.0)),
-            ("Output Level", n(-0.78)),
+            ("Output Level", n(-0.83)),
             ("Cab A Level", n(0.0)),
         ]
     ),
-    preset!(
+    preset_quiet!(
         "Piezo Warmth",
         Acoustic,
         "Takes the edge off a bright piezo pickup and makes it sound wooden.",
+        -16.8,
+        -15.6,
+        "Naturally dynamic acoustic source; the pick transients need this headroom.",
         [
             ("Amp A", n(0.0)),
             ("Cab A", n(0.0)),
@@ -57,14 +63,17 @@ pub static BANK: &[Preset] = &[
             ("Reverb", n(1.0)),
             ("Reverb Model", c("Plate")),
             ("Reverb Mix", n(18.0)),
-            ("Output Level", n(2.32)),
+            ("Output Level", n(2.27)),
             ("Cab A Level", n(0.0)),
         ]
     ),
-    preset!(
+    preset_quiet!(
         "Flip-Top Bass",
         Bass,
         "Deep, firm bass with a gentle compressor and no mud.",
+        -18.6,
+        -17.0,
+        "Bass fundamental and transients need headroom; forcing this into the window would audibly pump the limiter.",
         [
             ("Input Trim", n(-6.0)),
             ("Amp A Model", c("Jazz Chorus")),
@@ -115,8 +124,8 @@ pub static BANK: &[Preset] = &[
             ("Comp Threshold", n(-20.0)),
             ("Comp Ratio", n(3.0)),
             ("Comp Mix", n(70.0)),
-            ("Output Level", n(-2.1)),
-            ("Cab A Level", n(-1.6)),
+            ("Output Level", n(-9.00)),
+            ("Cab A Level", n(-2.10)),
         ]
     ),
     preset!(
@@ -147,14 +156,17 @@ pub static BANK: &[Preset] = &[
             ("Reverb", n(1.0)),
             ("Reverb Model", c("Spring")),
             ("Reverb Mix", n(18.0)),
-            ("Output Level", n(-2.1)),
+            ("Output Level", n(-11.00)),
             ("Cab A Level", n(-1.6)),
         ]
     ),
-    preset!(
+    preset_quiet!(
         "Dreadnought Air",
         Acoustic,
         "A mic'd dreadnought: body, pick noise and a little room around it.",
+        -21.0,
+        -19.4,
+        "A close-miked dreadnought is intentionally dynamic; limiting it into the window would flatten the strum.",
         [
             ("Amp A", n(0.0)),
             ("Cab A", n(0.0)),
@@ -184,10 +196,13 @@ pub static BANK: &[Preset] = &[
             ("Cab A Level", n(0.0)),
         ]
     ),
-    preset!(
+    preset_quiet!(
         "Nashville High-Strung",
         Acoustic,
         "Thin, bright and jangly — high-strung sparkle for doubling a track.",
+        -19.9,
+        -18.3,
+        "Naturally dynamic acoustic source; the pick transients need this headroom.",
         [
             ("Amp A", n(0.0)),
             ("Cab A", n(0.0)),
@@ -215,10 +230,13 @@ pub static BANK: &[Preset] = &[
             ("Cab A Level", n(0.0)),
         ]
     ),
-    preset!(
+    preset_quiet!(
         "Fingerstyle Air",
         Acoustic,
         "Delicate fingerpicking with a slow compressor and just enough room.",
+        -20.3,
+        -18.7,
+        "Fingerstyle playing lives in the transients; the quieter setting is deliberate.",
         [
             ("Amp A", n(0.0)),
             ("Cab A", n(0.0)),
@@ -275,14 +293,17 @@ pub static BANK: &[Preset] = &[
             ("Reverb Size", n(35.0)),
             ("Reverb Decay", n(30.0)),
             ("Reverb Mix", n(20.0)),
-            ("Output Level", n(-2.1)),
+            ("Output Level", n(-11.90)),
             ("Cab A Level", n(-5.1)),
         ]
     ),
-    preset!(
+    preset_quiet!(
         "Acoustic Ambient",
         Ambient,
         "Shimmer, chorus and a filtered echo turn a DI acoustic into weather.",
+        -18.5,
+        -16.9,
+        "An ambient acoustic bed is meant to sit under the mix; raising it would crowd the guitar.",
         [
             ("Amp A", n(0.0)),
             ("Cab A", n(0.0)),
@@ -313,10 +334,13 @@ pub static BANK: &[Preset] = &[
             ("Cab A Level", n(0.0)),
         ]
     ),
-    preset!(
+    preset_quiet!(
         "Piezo Stage DI",
         Acoustic,
         "A stage-ready acoustic: notch the honk, compress and add a short hall.",
+        -19.1,
+        -17.5,
+        "Naturally dynamic acoustic source; the pick transients need this headroom.",
         [
             ("Amp A", n(0.0)),
             ("Cab A", n(0.0)),
@@ -388,7 +412,7 @@ pub static BANK: &[Preset] = &[
             ("Reverb Size", n(55.0)),
             ("Reverb Decay", n(50.0)),
             ("Reverb Mix", n(22.0)),
-            ("Output Level", n(-2.1)),
+            ("Output Level", n(-10.50)),
             ("Cab A Level", n(-1.4)),
         ]
     ),
@@ -428,14 +452,17 @@ pub static BANK: &[Preset] = &[
             ("Reverb", n(1.0)),
             ("Reverb Model", c("Spring")),
             ("Reverb Mix", n(12.0)),
-            ("Output Level", n(-2.1)),
+            ("Output Level", n(-11.10)),
             ("Cab A Level", n(-1.9)),
         ]
     ),
-    preset!(
+    preset_quiet!(
         "Bass DI Clean",
         Bass,
         "Console-ready bass: flat, compressed and gently saturated.",
+        -17.9,
+        -16.3,
+        "Bass fundamental and transients need headroom; forcing this into the window would audibly pump the limiter.",
         [
             ("Amp A", n(0.0)),
             ("Cab A", n(0.0)),
@@ -497,14 +524,17 @@ pub static BANK: &[Preset] = &[
             ("EQ Low Gain", n(2.0)),
             ("EQ Mid Gain", n(-2.0)),
             ("EQ Mid Freq", n(900.0)),
-            ("Output Level", n(-2.1)),
+            ("Output Level", n(-9.90)),
             ("Cab A Level", n(-1.0)),
         ]
     ),
-    preset!(
+    preset_quiet!(
         "Bass Chorus",
         Bass,
         "Wide, glossy bass chorus — eighties pop and modern worship low end.",
+        -17.2,
+        -15.6,
+        "Bass fundamental and transients need headroom; forcing this into the window would audibly pump the limiter.",
         [
             ("Input Mode", c("Mono L")),
             ("Amp A Model", c("Jazz Chorus")),
@@ -565,7 +595,7 @@ pub static BANK: &[Preset] = &[
             ("EQ Mid Freq", n(700.0)),
             ("EQ High Gain", n(4.0)),
             ("EQ High Freq", n(3500.0)),
-            ("Output Level", n(-0.33)),
+            ("Output Level", n(-1.33)),
             ("Cab A Level", n(0.0)),
         ]
     ),
@@ -610,10 +640,13 @@ pub static BANK: &[Preset] = &[
             ("Cab A Level", n(0.0)),
         ]
     ),
-    preset!(
+    preset_quiet!(
         "Upright Noir",
         Bass,
         "Dark, woody and finger-noisy — a jazz-club upright heard from the bar.",
+        -18.1,
+        -16.5,
+        "An upright bass is intentionally woody and dynamic; the quieter setting preserves the finger noise.",
         [
             ("Input Mode", c("Mono L")),
             ("Input Low Cut", n(35.0)),
@@ -732,7 +765,7 @@ pub static BANK: &[Preset] = &[
             ("EQ", n(1.0)),
             ("EQ Mid Gain", n(-2.0)),
             ("EQ Mid Freq", n(800.0)),
-            ("Output Level", n(-2.1)),
+            ("Output Level", n(-8.20)),
             ("Cab A Level", n(-13.4)),
             ("Cab B Level", n(-13.4)),
         ]

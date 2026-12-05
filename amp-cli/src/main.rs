@@ -10,6 +10,7 @@
 //! ampforge render --preset X in.wav out.wav [--param "Drive A Amount=5"]
 //! ampforge tone out.wav --note 82        render a synthesized test pluck
 //! ampforge check                         render every preset and report levels
+//! ampforge loudness --preset X            measure integrated loudness and true peak
 //! ```
 
 use std::env;
@@ -18,6 +19,7 @@ use std::time::Instant;
 
 use amp_core::chain::{Engine, PrepareCtx};
 use amp_core::dsp::wav::{self, AudioFile, WavFormat};
+use amp_core::loudness;
 use amp_core::params::{self, ParamId};
 use amp_core::preset::{self, Preset, PresetCategory};
 
@@ -35,6 +37,7 @@ fn main() -> ExitCode {
         "info" => cmd_info(&args[1..]),
         "render" => cmd_render(&args[1..]),
         "tone" => cmd_tone(&args[1..]),
+        "loudness" => cmd_loudness(&args[1..]),
         "check" => cmd_check(&args[1..]),
         "help" | "--help" | "-h" => {
             usage();
@@ -60,6 +63,7 @@ fn usage() {
          ampforge info <preset> [--json]          show a preset's settings\n  \
          ampforge render --preset <name> <in.wav> <out.wav> [--gain <db>] [--param <name=value>]\n  \
          ampforge tone <out.wav> [--note 82] [--seconds 4] [--preset <name>] [--param <name=value>]\n  \
+         ampforge loudness --preset <name> [--file <in.wav>] [--note 82] [--seconds 1]\n  \
          ampforge check [--preset <name>]         render every preset and check levels\n",
         env!("CARGO_PKG_VERSION")
     );
@@ -341,13 +345,8 @@ fn parse_override(spec: &str) -> Result<(ParamId, f32), String> {
         .ok_or_else(|| format!("--param needs Name=Value, got '{spec}'"))?;
     let name = name.trim();
     let id = params::by_name(name).ok_or_else(|| format!("unknown parameter '{name}'"))?;
-    let v = params::parse(id, value.trim()).ok_or_else(|| {
-        format!(
-            "cannot parse '{}' for parameter '{}'",
-            value.trim(),
-            name
-        )
-    })?;
+    let v = params::parse(id, value.trim())
+        .ok_or_else(|| format!("cannot parse '{}' for parameter '{}'", value.trim(), name))?;
     Ok((id, v))
 }
 
@@ -367,8 +366,83 @@ fn json_escape(s: &str) -> String {
     out
 }
 
-/// Render every preset through a synthetic DI signal and report levels, limiter
-/// work and speed. Non-zero exit if anything is broken or unusably quiet.
+/// Measure integrated loudness (BS.1770-style) and true peak of a preset or a
+/// WAV file. Presets use the same diagnostic pluck as `check`.
+fn cmd_loudness(args: &[String]) -> Result<(), String> {
+    let mut preset_name: Option<String> = None;
+    let mut file: Option<String> = None;
+    let mut note = 52.0f32;
+    let mut seconds = 1.0f32;
+    let mut overrides = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--preset" | "-p" => {
+                preset_name = Some(args.get(i + 1).ok_or("--preset needs a name")?.clone());
+                i += 2;
+            }
+            "--file" | "-f" => {
+                file = Some(args.get(i + 1).ok_or("--file needs a path")?.clone());
+                i += 2;
+            }
+            "--note" | "-n" => {
+                note = args
+                    .get(i + 1)
+                    .ok_or("--note needs a MIDI number")?
+                    .parse()
+                    .map_err(|_| "--note must be a number")?;
+                i += 2;
+            }
+            "--seconds" | "-s" => {
+                seconds = args
+                    .get(i + 1)
+                    .ok_or("--seconds needs a number")?
+                    .parse()
+                    .map_err(|_| "--seconds must be a number")?;
+                i += 2;
+            }
+            "--param" => {
+                overrides.push(parse_override(
+                    args.get(i + 1).ok_or("--param needs Name=Value")?,
+                )?);
+                i += 2;
+            }
+            other => return Err(format!("unknown loudness option '{other}'")),
+        }
+    }
+
+    if let Some(path) = file {
+        let input = wav::read_file(&path).map_err(|e| format!("reading input: {e}"))?;
+        let (l, r) = to_stereo(&input);
+        let m = loudness::measure(&l, &r, input.sample_rate as f32);
+        println!(
+            "{}: {:.1} LUFS integrated, {:.1} dBTP true peak, {:.3} sample peak",
+            path, m.integrated_lufs, m.true_peak_db, m.sample_peak
+        );
+        return Ok(());
+    }
+
+    let name = preset_name.ok_or("usage: ampforge loudness --preset <name> [--file <in.wav>]")?;
+    let preset = preset::find(&name).ok_or_else(|| format!("no preset named '{name}'"))?;
+    let sr = 48_000u32;
+    let (l, r) = pluck(note, seconds, sr);
+    let (out_l, out_r, ms) = render(Some(preset), sr, l, r, &overrides)?;
+    let m = loudness::measure(&out_l, &out_r, sr as f32);
+    println!(
+        "{}  [{}]\n  integrated {:.1} LUFS, true peak {:.1} dBTP, sample peak {:.3}, rendered in {:.1} ms",
+        preset.name,
+        preset.category.name(),
+        m.integrated_lufs,
+        m.true_peak_db,
+        m.sample_peak,
+        ms
+    );
+    Ok(())
+}
+
+/// Render every preset through a synthetic DI signal and report integrated
+/// loudness, levels, limiter work and speed. Non-zero exit if a preset breaks
+/// its loudness contract, exceeds the peak ceiling, clips or is unusably quiet.
 fn cmd_check(args: &[String]) -> Result<(), String> {
     let mut only: Option<String> = None;
     let mut i = 0;
@@ -389,14 +463,19 @@ fn cmd_check(args: &[String]) -> Result<(), String> {
     let seconds = 1.0f32;
     let (l, r) = pluck(52.0, seconds, sr);
     println!(
-        "{:<26} {:<12} {:>7} {:>7} {:>7} {:>7} {:>8}",
-        "Preset", "Category", "Peak", "RMS", "Crest", "GR", "Speed"
+        "{:<26} {:<12} {:>7} {:>6} {:>7} {:>7} {:>6} {:>6} {:>8}",
+        "Preset", "Category", "LKFS", "TP", "Peak", "RMS", "Crest", "GR", "Speed"
     );
-    println!("{}", "-".repeat(84));
+    println!("{}", "-".repeat(98));
     let mut failures: Vec<String> = Vec::new();
     let mut worst_peak = 0.0f32;
     let mut slowest = (f64::INFINITY, "");
     let mut quietest = (f32::INFINITY, "");
+    let mut loudest_lufs = f32::NEG_INFINITY;
+    let mut quietest_lufs = f32::INFINITY;
+    let mut std_loudest = f32::NEG_INFINITY;
+    let mut std_quietest = f32::INFINITY;
+    let mut exceptions = 0usize;
     for p in &list {
         let mut engine = Engine::new();
         engine.prepare(&PrepareCtx {
@@ -416,6 +495,8 @@ fn cmd_check(args: &[String]) -> Result<(), String> {
         let mut finite = true;
         let mut gr = 0.0f32;
         let frames = l.len();
+        let mut out_l = Vec::with_capacity(frames);
+        let mut out_r = Vec::with_capacity(frames);
         let mut pos = 0usize;
         while pos < frames {
             let n = BLOCK.min(frames - pos);
@@ -423,6 +504,8 @@ fn cmd_check(args: &[String]) -> Result<(), String> {
             br[..n].copy_from_slice(&r[pos..pos + n]);
             engine.process(&mut bl[..n], &mut br[..n]);
             gr = gr.min(engine.limiter_reduction_db());
+            out_l.extend_from_slice(&bl[..n]);
+            out_r.extend_from_slice(&br[..n]);
             for i in 0..n {
                 let (a, b) = (bl[i], br[i]);
                 if !a.is_finite() || !b.is_finite() {
@@ -439,10 +522,13 @@ fn cmd_check(args: &[String]) -> Result<(), String> {
         let rms = (sum_sq / count.max(1) as f64).sqrt() as f32;
         let crest = 20.0 * (peak.max(1e-9) / rms.max(1e-9)).log10();
         let speed = (frames as f64 / sr as f64) / elapsed;
+        let loud = loudness::measure(&out_l, &out_r, sr as f32);
         println!(
-            "{:<26} {:<12} {:>7.3} {:>7.4} {:>6.1}dB {:>6.1}dB {:>7.1}x",
+            "{:<26} {:<12} {:>6.1}L {:>5.1}dB {:>7.3} {:>7.4} {:>5.1}dB {:>5.1}dB {:>7.1}x",
             p.name,
             p.category.name(),
+            loud.integrated_lufs,
+            loud.true_peak_db,
             peak,
             rms,
             crest.min(99.9),
@@ -450,6 +536,31 @@ fn cmd_check(args: &[String]) -> Result<(), String> {
             speed
         );
         worst_peak = worst_peak.max(peak);
+        loudest_lufs = loudest_lufs.max(loud.integrated_lufs);
+        if loud.integrated_lufs < quietest_lufs {
+            quietest_lufs = loud.integrated_lufs;
+        }
+        if p.is_loudness_exception() {
+            exceptions += 1;
+        } else {
+            std_loudest = std_loudest.max(loud.integrated_lufs);
+            if loud.integrated_lufs < std_quietest {
+                std_quietest = loud.integrated_lufs;
+            }
+        }
+        let (min_lufs, max_lufs) = p.loudness_bounds();
+        if loud.integrated_lufs < min_lufs || loud.integrated_lufs > max_lufs {
+            failures.push(format!(
+                "{}: {:.1} LUFS outside its declared range {:.1}..{:.1} LUFS",
+                p.name, loud.integrated_lufs, min_lufs, max_lufs
+            ));
+        }
+        if gr < -4.5 {
+            failures.push(format!(
+                "{}: limiter gain reduction {gr:.1} dB beyond -4.5 dB",
+                p.name
+            ));
+        }
         if speed < slowest.0 {
             slowest = (speed, p.name);
         }
@@ -458,13 +569,8 @@ fn cmd_check(args: &[String]) -> Result<(), String> {
         }
         if !finite {
             failures.push(format!("{}: non-finite output", p.name));
-        } else if peak > 1.0 + 1e-6 {
-            failures.push(format!("{}: peak {peak:.4} above full scale", p.name));
-        } else if peak >= 0.9995 {
-            failures.push(format!(
-                "{}: hard-clipping at full scale (peak {peak:.4})",
-                p.name
-            ));
+        } else if peak > 0.702 {
+            failures.push(format!("{}: peak {peak:.3} above the 0.70 target", p.name));
         } else if peak < 0.005 || rms < 0.0005 {
             failures.push(format!("{}: silent (peak {peak:.4}, rms {rms:.5})", p.name));
         } else if speed < 1.0 {
@@ -472,8 +578,14 @@ fn cmd_check(args: &[String]) -> Result<(), String> {
         }
     }
     println!(
-        "\n{} presets checked: worst peak {worst_peak:.3}, quietest {} (rms {rms:.4}), slowest {} ({speed:.1}x)",
+        "\n{} presets checked: worst peak {worst_peak:.3}, LKFS spread {:.1} LU ({:.1}..{:.1}), standard spread {:.1} LU ({:.1}..{:.1}), {exceptions} documented quiet exceptions, quietest {} (rms {rms:.4}), slowest {} ({speed:.1}x)",
         list.len(),
+        loudest_lufs - quietest_lufs,
+        quietest_lufs,
+        loudest_lufs,
+        std_loudest - std_quietest,
+        std_quietest,
+        std_loudest,
         quietest.1,
         slowest.1,
         rms = quietest.0,
@@ -569,7 +681,11 @@ fn render(
 
 fn report(f: &AudioFile, ms: f64) {
     let secs = f.duration();
-    let x = if secs > 0.0 { secs as f64 / (ms / 1000.0) } else { 0.0 };
+    let x = if secs > 0.0 {
+        secs as f64 / (ms / 1000.0)
+    } else {
+        0.0
+    };
     println!(
         "{} frames @ {} Hz ({:.2}s)  peak {:.3}  rms {:.4}  rendered in {:.1} ms ({:.0}x realtime)",
         f.frames(),
