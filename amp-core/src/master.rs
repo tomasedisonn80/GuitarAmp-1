@@ -1,19 +1,19 @@
-//! Output stage — level, look-ahead limiter, stereo width and mono bass.
+//! Output stage — level, peak limiter, stereo width and mono bass.
 //!
-//! The limiter looks ahead inside the current block (no added latency), so the
-//! gain reduction is already in place when a transient arrives. The signal path
-//! is width → dry/wet → DC block → limiter → output trim, and the ceiling is a
-//! hard guarantee inside the limiter even when it is switched off. `Output Level`
-//! is a post-limiter trim, so it always changes the level the host receives
-//! instead of merely pushing the limiter harder; a final full-scale clamp keeps
-//! the output below 0 dBFS at every setting.
+//! The limiter is strictly causal, with instant attack and a slow release, and
+//! includes an inter-sample peak estimate. Because every decision depends only
+//! on the current and past samples, its behaviour is identical at every block
+//! size — a host rendering in 1-sample slices gets the same gain envelope as one
+//! rendering in 4096-sample blocks. The signal path is width → dry/wet → DC block
+//! → limiter → output trim, and the ceiling is a hard guarantee inside the
+//! limiter even when it is switched off. `Output Level` is a post-limiter trim,
+//! so it always changes the level the host receives instead of merely pushing the
+//! limiter harder; a final full-scale clamp keeps the output below 0 dBFS.
 
 use crate::dsp::biquad::{self, Biquad};
 use crate::dsp::math::{db_to_gain, flush, one_pole_coef};
 use crate::params::{self, Params};
 
-/// Look-ahead window in samples at 48 kHz (scaled with the sample rate).
-const LOOKAHEAD_MS: f32 = 1.2;
 /// Largest block the scratch buffers are sized for.
 const MAX_SCRATCH: usize = 8192;
 
@@ -35,7 +35,6 @@ pub struct Master {
     /// Current limiter gain (1.0 = no reduction).
     limiter_gain: f32,
     rel_coef: f32,
-    lookahead: usize,
     dc_x1: [f32; 2],
     dc_y1: [f32; 2],
     dc_coef: f32,
@@ -45,10 +44,6 @@ pub struct Master {
     // Scratch (allocated in `prepare`, never in `process`).
     sa: Vec<f32>,
     sb: Vec<f32>,
-    pk: Vec<f32>,
-    win: Vec<f32>,
-    dq_i: Vec<u32>,
-    dq_v: Vec<f32>,
 }
 
 impl Master {
@@ -69,7 +64,6 @@ impl Master {
             side_lp: Biquad::new(),
             limiter_gain: 1.0,
             rel_coef: 0.9999,
-            lookahead: 58,
             dc_x1: [0.0; 2],
             dc_y1: [0.0; 2],
             dc_coef: 0.999,
@@ -77,17 +71,12 @@ impl Master {
             prev2: [0.0; 2],
             sa: vec![0.0; 512],
             sb: vec![0.0; 512],
-            pk: vec![0.0; 512],
-            win: vec![0.0; 512],
-            dq_i: vec![0; 64],
-            dq_v: vec![0.0; 64],
         }
     }
 
     /// Prepare for a sample rate and maximum block size.
     pub fn prepare(&mut self, sr: f32, max_block: usize) {
         self.sr = sr.max(1000.0);
-        self.lookahead = ((self.sr * LOOKAHEAD_MS / 1000.0).round() as usize).clamp(8, 512);
         self.rel_coef = one_pole_coef(0.15, self.sr);
         self.width_coef = one_pole_coef(0.02, self.sr);
         self.gain_coef = one_pole_coef(0.008, self.sr);
@@ -95,11 +84,6 @@ impl Master {
         let cap = max_block.clamp(64, MAX_SCRATCH);
         self.sa.resize(cap, 0.0);
         self.sb.resize(cap, 0.0);
-        self.pk.resize(cap, 0.0);
-        self.win.resize(cap, 0.0);
-        let dq = self.lookahead + 2;
-        self.dq_i.resize(dq, 0);
-        self.dq_v.resize(dq, 0.0);
         self.reset();
     }
 
@@ -191,72 +175,52 @@ impl Master {
         }
 
         if self.limiter_on {
-            // ---- 3. peak detection, including inter-sample peaks ----
+            // ---- 3. causal peak detection, including inter-sample peaks ----
+            // Every input here is the current sample or an earlier one, so the
+            // envelope is block-size invariant (and adds no latency).
             let (p2l, p2r) = (self.prev2[0], self.prev2[1]);
             let (p1l, p1r) = (self.prev[0], self.prev[1]);
+            let mut g = self.limiter_gain;
             for i in 0..n {
-                let (nl, nr) = if i + 1 < n {
-                    (self.sa[i + 1], self.sb[i + 1])
-                } else {
-                    (self.sa[i], self.sb[i])
-                };
                 let a = self.sa[i];
                 let b = self.sb[i];
                 let al = if i == 0 { p1l } else { self.sa[i - 1] };
                 let ar = if i == 0 { p1r } else { self.sb[i - 1] };
-                let a2l = if i == 0 { p2l } else if i == 1 { p1l } else { self.sa[i - 2] };
-                let a2r = if i == 0 { p2r } else if i == 1 { p1r } else { self.sb[i - 2] };
-                let pl = a.abs().max(inter_sample_peak(a2l, al, a, nl));
-                let pr = b.abs().max(inter_sample_peak(a2r, ar, b, nr));
-                self.pk[i] = pl.max(pr);
-            }
-            self.prev2 = if n >= 2 {
-                [self.sa[n - 2], self.sb[n - 2]]
-            } else {
-                [p1l, p1r]
-            };
-            self.prev = [self.sa[n - 1], self.sb[n - 1]];
-
-            // ---- 4. look-ahead sliding maximum ----
-            let la = self.lookahead.min(n.max(1));
-            let cap = la + 2;
-            let mut head = 0usize;
-            let mut tail = 0usize;
-            for i in (0..n).rev() {
-                let hi = i + la;
-                while head < tail && self.dq_i[head % cap] as usize > hi {
-                    head += 1;
-                }
-                let v = self.pk[i];
-                while head < tail && self.dq_v[(tail - 1) % cap] <= v {
-                    tail -= 1;
-                }
-                self.dq_i[tail % cap] = i as u32;
-                self.dq_v[tail % cap] = v;
-                tail += 1;
-                self.win[i] = self.dq_v[head % cap];
-            }
-
-            // ---- 5. gain envelope: instant attack, slow release ----
-            let mut g = self.limiter_gain;
-            for i in 0..n {
-                let target = if self.win[i] > ceiling {
-                    ceiling / self.win[i]
+                let a2l = if i == 0 {
+                    p2l
+                } else if i == 1 {
+                    p1l
                 } else {
-                    1.0
+                    self.sa[i - 2]
                 };
+                let a2r = if i == 0 {
+                    p2r
+                } else if i == 1 {
+                    p1r
+                } else {
+                    self.sb[i - 2]
+                };
+                let pl = a.abs().max(inter_sample_peak(a2l, al, a, a));
+                let pr = b.abs().max(inter_sample_peak(a2r, ar, b, b));
+                let peak = pl.max(pr);
+                // Instant attack, slow release.
+                let target = if peak > ceiling { ceiling / peak } else { 1.0 };
                 if target < g {
                     g = target;
                 } else {
                     g += (target - g) * self.rel_coef;
                 }
                 // Hard guarantee for the sample itself.
-                let a = (self.sa[i] * g).clamp(-ceiling, ceiling);
-                let b = (self.sb[i] * g).clamp(-ceiling, ceiling);
-                l[i] = a;
-                r[i] = b;
+                l[i] = (a * g).clamp(-ceiling, ceiling);
+                r[i] = (b * g).clamp(-ceiling, ceiling);
             }
             self.limiter_gain = g;
+            self.prev2 = if n >= 2 {
+                [self.sa[n - 2], self.sb[n - 2]]
+            } else {
+                [p1l, p1r]
+            };
+            self.prev = [self.sa[n - 1], self.sb[n - 1]];
         } else {
             // Limiter off: only the unbypassable safety ceiling.
             for i in 0..n {
@@ -515,6 +479,24 @@ mod tests {
         let err = (0..512).map(|i| (l[i] - before[i]).abs()).fold(0.0f32, f32::max);
         assert!(err < 0.01, "quiet signal was altered: {err}");
         assert!(m.limiter_reduction_db() > -0.5);
+    }
+
+    #[test]
+    fn limiter_is_block_size_invariant() {
+        // Rendering one sample at a time must give the same result as one big
+        // block; a host's buffer size must never change the limiter envelope.
+        let (mut l1, mut r1) = hot_sine(2048, 2.0, 217.0);
+        let (mut l2, mut r2) = (l1.clone(), r1.clone());
+        let mut big = rig(-3.0, -6.0, 120.0, 80.0, true);
+        let mut tiny = rig(-3.0, -6.0, 120.0, 80.0, true);
+        big.process(&mut l1, &mut r1);
+        for i in 0..l2.len() {
+            tiny.process(&mut l2[i..=i], &mut r2[i..=i]);
+        }
+        let err = (0..l2.len())
+            .map(|i| (l1[i] - l2[i]).abs().max((r1[i] - r2[i]).abs()))
+            .fold(0.0f32, f32::max);
+        assert!(err < 1e-5, "block size changed the limiter: {err}");
     }
 
     #[test]

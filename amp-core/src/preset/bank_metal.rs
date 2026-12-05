@@ -35,7 +35,7 @@ pub static BANK: &[Preset] = &[
             ("EQ", n(1.0)),
             ("EQ Mid Gain", n(-2.0)),
             ("EQ Mid Freq", n(650.0)),
-            ("Output Level", n(-13.1)),
+            ("Output Level", n(-2.1)),
         ]
     ),
     preset!(
@@ -62,7 +62,7 @@ pub static BANK: &[Preset] = &[
             ("Cab A Mic", c("SM57")),
             ("Gate", n(1.0)),
             ("Gate Threshold", n(-56.0)),
-            ("Output Level", n(-3.0)),
+            ("Output Level", n(-2.1)),
         ]
     ),
     preset!(
@@ -96,7 +96,7 @@ pub static BANK: &[Preset] = &[
             ("Comp Threshold", n(-26.0)),
             ("Comp Ratio", n(4.0)),
             ("Comp Mix", n(60.0)),
-            ("Output Level", n(-14.8)),
+            ("Output Level", n(-2.1)),
         ]
     ),
     preset!(
@@ -131,7 +131,7 @@ pub static BANK: &[Preset] = &[
             ("Cab B Level", n(-24.0)),
             ("Cab B Pan", n(40.0)),
             ("Cab B Mic", c("MD421")),
-            ("Output Level", n(-15.4)),
+            ("Output Level", n(10.3)),
         ]
     ),
     preset!(
@@ -163,7 +163,7 @@ pub static BANK: &[Preset] = &[
             ("Gate", n(1.0)),
             ("Gate Threshold", n(-50.0)),
             ("Gate Release", n(70.0)),
-            ("Output Level", n(-14.8)),
+            ("Output Level", n(-1.1)),
         ]
     ),
     preset!(
@@ -192,7 +192,7 @@ pub static BANK: &[Preset] = &[
             ("Gate", n(1.0)),
             ("Gate Threshold", n(-48.0)),
             ("Gate Release", n(65.0)),
-            ("Output Level", n(-9.6)),
+            ("Output Level", n(4.3)),
         ]
     ),
     preset!(
@@ -223,7 +223,7 @@ pub static BANK: &[Preset] = &[
             ("Cab A High Cut", n(8000.0)),
             ("Gate", n(1.0)),
             ("Gate Threshold", n(-46.0)),
-            ("Output Level", n(2.1)),
+            ("Output Level", n(-2.1)),
         ]
     ),
     preset!(
@@ -258,7 +258,7 @@ pub static BANK: &[Preset] = &[
             ("Reverb", n(1.0)),
             ("Reverb Model", c("Plate")),
             ("Reverb Mix", n(16.0)),
-            ("Output Level", n(-10.4)),
+            ("Output Level", n(11.5)),
         ]
     ),
     preset!(
@@ -296,7 +296,7 @@ pub static BANK: &[Preset] = &[
             ("Reverb", n(1.0)),
             ("Reverb Model", c("Room")),
             ("Reverb Mix", n(8.0)),
-            ("Output Level", n(-13.6)),
+            ("Output Level", n(-2.1)),
         ]
     ),
     preset!(
@@ -335,7 +335,7 @@ pub static BANK: &[Preset] = &[
             ("Reverb Model", c("Hall")),
             ("Reverb Size", n(65.0)),
             ("Reverb Mix", n(25.0)),
-            ("Output Level", n(12.0)),
+            ("Output Level", n(7.1)),
         ]
     ),
     preset!(
@@ -373,7 +373,7 @@ pub static BANK: &[Preset] = &[
             ("Mod Rate", n(0.18)),
             ("Mod Depth", n(25.0)),
             ("Mod Mix", n(18.0)),
-            ("Output Level", n(-10.2)),
+            ("Output Level", n(7.5)),
         ]
     ),
     preset!(
@@ -410,7 +410,7 @@ pub static BANK: &[Preset] = &[
             ("Tape", n(1.0)),
             ("Tape Drive", n(3.0)),
             ("Tape Mix", n(25.0)),
-            ("Output Level", n(12.0)),
+            ("Output Level", n(0.7)),
         ]
     ),
     preset!(
@@ -448,7 +448,7 @@ pub static BANK: &[Preset] = &[
             ("Tape", n(1.0)),
             ("Tape Drive", n(5.0)),
             ("Tape Mix", n(40.0)),
-            ("Output Level", n(-6.0)),
+            ("Output Level", n(4.6)),
         ]
     ),
     preset!(
@@ -487,7 +487,7 @@ pub static BANK: &[Preset] = &[
             ("Reverb Size", n(85.0)),
             ("Reverb Decay", n(75.0)),
             ("Reverb Mix", n(30.0)),
-            ("Output Level", n(-4.2)),
+            ("Output Level", n(-2.1)),
         ]
     ),
     preset!(
@@ -515,7 +515,7 @@ pub static BANK: &[Preset] = &[
             ("Reverb Model", c("Room")),
             ("Reverb Size", n(25.0)),
             ("Reverb Mix", n(6.0)),
-            ("Output Level", n(12.0)),
+            ("Output Level", n(-2.1)),
         ]
     ),
     preset!(
@@ -565,7 +565,7 @@ pub static BANK: &[Preset] = &[
             ("Reverb Mix", n(32.0)),
             ("Gate", n(1.0)),
             ("Gate Threshold", n(-55.0)),
-            ("Output Level", n(-6.0)),
+            ("Output Level", n(2.4)),
         ]
     ),
     preset!(
@@ -600,7 +600,7 @@ pub static BANK: &[Preset] = &[
             ("Comp Threshold", n(-26.0)),
             ("Comp Ratio", n(4.0)),
             ("Comp Mix", n(50.0)),
-            ("Output Level", n(-6.0)),
+            ("Output Level", n(9.6)),
         ]
     ),
     preset!(
@@ -634,7 +634,7 @@ pub static BANK: &[Preset] = &[
             ("Delay Time", n(300.0)),
             ("Delay Feedback", n(18.0)),
             ("Delay Mix", n(12.0)),
-            ("Output Level", n(-10.8)),
+            ("Output Level", n(-0.7)),
         ]
     ),
     preset!(
@@ -674,7 +674,7 @@ pub static BANK: &[Preset] = &[
             ("Reverb Size", n(70.0)),
             ("Reverb Decay", n(60.0)),
             ("Reverb Mix", n(30.0)),
-            ("Output Level", n(5.7)),
+            ("Output Level", n(3.7)),
         ]
     ),
     preset!(
@@ -709,7 +709,7 @@ pub static BANK: &[Preset] = &[
             ("Reverb", n(1.0)),
             ("Reverb Model", c("Spring")),
             ("Reverb Mix", n(18.0)),
-            ("Output Level", n(4.7)),
+            ("Output Level", n(-2.1)),
         ]
     ),
     preset!(
@@ -747,7 +747,7 @@ pub static BANK: &[Preset] = &[
             ("Delay Tone", n(4.5)),
             ("Gate", n(1.0)),
             ("Gate Threshold", n(-48.0)),
-            ("Output Level", n(-9.0)),
+            ("Output Level", n(0.3)),
         ]
     ),
     preset!(
@@ -782,7 +782,7 @@ pub static BANK: &[Preset] = &[
             ("Reverb Model", c("Plate")),
             ("Reverb Size", n(60.0)),
             ("Reverb Mix", n(18.0)),
-            ("Output Level", n(-8.4)),
+            ("Output Level", n(11.7)),
         ]
     ),
 ];

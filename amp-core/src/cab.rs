@@ -132,7 +132,8 @@ impl Cab {
         let mut v = samples.to_vec();
         v.truncate(MAX_IR);
         ir::remove_dc(&mut v);
-        ir::normalize(&mut v, 0.98);
+        // Unity broadband gain: swapping IRs changes tone, not level.
+        ir::normalize_energy(&mut v, 1.0);
         self.user_ir = Some(v);
         self.signature = 0;
         self.conv_l.reset();
@@ -266,8 +267,8 @@ fn synth_room(model: usize, sr: f32) -> (Vec<f32>, Vec<f32>) {
     ir::add_early_reflections(&mut r, sr, 0x9E02, 0.55, 25.0);
     ir::tilt(&mut l, sr, -3.5);
     ir::tilt(&mut r, sr, -3.0);
-    ir::normalize_energy(&mut l, 5.5);
-    ir::normalize_energy(&mut r, 5.5);
+    ir::normalize_energy(&mut l, 1.0);
+    ir::normalize_energy(&mut r, 1.0);
     (l, r)
 }
 
@@ -336,10 +337,12 @@ pub fn synth_pair(model: usize, mic: usize, pos: f32, dist: f32, sr: f32) -> (Ve
     r.iter_mut().for_each(|v| *v *= g);
 
     // Level-match by energy: a 4x12 and a 1x10 end up the same loudness.
-    // Energy target calibrated so a peak-normalised cab is ~0.95 peak: this
-    // keeps every model and mic at the same loudness as the rest of the chain.
-    ir::normalize_energy(&mut l, 11.0);
-    ir::normalize_energy(&mut r, 11.0);
+    // The target is unity broadband gain (L2 norm 1), so a cab never adds
+    // level of its own — the amp, pedals and Output Level own the gain
+    // staging. Peak-normalising here would make the cab roughly +20 dB hot
+    // and force the master limiter to do all the work.
+    ir::normalize_energy(&mut l, 1.0);
+    ir::normalize_energy(&mut r, 1.0);
     (l, r)
 }
 
