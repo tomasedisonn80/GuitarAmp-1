@@ -1,0 +1,169 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  build-linux:
+    name: Build Linux bundle
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Test
+        run: cargo test --release --workspace
+
+      - name: Build bundle
+        run: ./scripts/build_bundle.sh
+
+      - name: Verify bundle
+        run: |
+          set -euo pipefail
+          SO=dist/AmpForge.vst3/Contents/x86_64-linux/AmpForge.so
+          test -f "$SO"
+          python3 -c "import json; json.load(open('dist/AmpForge.vst3/Contents/moduleinfo.json'))"
+          SYMBOLS="$(nm -D --defined-only "$SO")"
+          for sym in GetPluginFactory ModuleEntry ModuleExit InitDll ExitDll; do
+            printf '%s\n' "$SYMBOLS" | grep -q " $sym$"
+          done
+
+      - name: Upload bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: bundle-linux-x86_64
+          path: dist/AmpForge.vst3
+          if-no-files-found: error
+
+  build-macos:
+    name: Build macOS bundle
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Detect architecture
+        id: arch
+        run: echo "arch=$(uname -m)" >> "$GITHUB_OUTPUT"
+
+      - name: Build and assemble bundle
+        run: |
+          set -euo pipefail
+          if ! ./scripts/build_bundle.sh; then
+            if [ -f dist/AmpForge.vst3/Contents/MacOS/AmpForge ]; then
+              echo "::warning::build_bundle.sh export check is ELF-specific; Mach-O bundle was assembled"
+            else
+              echo "build_bundle.sh failed before producing a bundle" >&2
+              exit 1
+            fi
+          fi
+          test -f dist/AmpForge.vst3/Contents/MacOS/AmpForge
+
+      - name: Upload bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: bundle-macos-${{ steps.arch.outputs.arch }}
+          path: dist/AmpForge.vst3
+          if-no-files-found: error
+
+  build-windows:
+    name: Build Windows bundle
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build and assemble bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./scripts/build_bundle.sh
+          test -f "dist/AmpForge.vst3/Contents/x86_64-win/AmpForge.vst3"
+
+      - name: Upload bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: bundle-windows-x86_64
+          path: dist/AmpForge.vst3
+          if-no-files-found: error
+
+  publish:
+    name: Publish GitHub Release
+    needs: [build-linux, build-macos, build-windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download platform bundles
+        uses: actions/download-artifact@v4
+        with:
+          pattern: bundle-*
+          path: artifacts
+
+      - name: Package release archives
+        run: |
+          set -euo pipefail
+          VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)"
+          [ -n "$VERSION" ] || { echo "cannot read workspace version" >&2; exit 1; }
+
+          mkdir -p release
+          for dir in artifacts/bundle-*; do
+            [ -d "$dir" ] || continue
+            target="${dir#artifacts/bundle-}"
+            staging="release/AmpForge-${VERSION}-${target}"
+            mkdir -p "$staging"
+            cp -R "$dir/AmpForge.vst3" "$staging/"
+            cp README.md LICENSE-MIT LICENSE-APACHE "$staging/"
+            (cd release && zip -qr "AmpForge-${VERSION}-${target}.zip" "AmpForge-${VERSION}-${target}")
+            echo "packaged AmpForge-${VERSION}-${target}.zip"
+          done
+
+          (cd release && sha256sum ./*.zip > SHA256SUMS.txt)
+          cat release/SHA256SUMS.txt
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            echo "release already exists; uploading assets with --clobber"
+            gh release upload "$GITHUB_REF_NAME" \
+              release/*.zip release/SHA256SUMS.txt --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" \
+              release/*.zip \
+              release/SHA256SUMS.txt \
+              --title "AmpForge ${GITHUB_REF_NAME#v}" \
+              --generate-notes
+          fi

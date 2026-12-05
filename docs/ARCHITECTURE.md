@@ -44,6 +44,7 @@ in L/R
   │                    room, low/high cut, level, pan, phase
   ├─ amp blend         equal-power, optional B phase invert
   │
+  ├─ lo-fi             bit depth, sample-rate reduction, jitter, tone, mix
   ├─ modulation        chorus, flanger, phaser, tremolo, rotary, vibrato,
   │                    dimension, Uni-Vibe, ring mod, auto-pan
   ├─ delay             digital, analog, tape, ping-pong, dual, filtered
@@ -51,7 +52,7 @@ in L/R
   ├─ EQ                low shelf, mid peak, high shelf, high-pass, low-pass
   ├─ tape              drive, tone, mix
   └─ master            width, mono-below, dry/wet, DC block,
-                       look-ahead limiter, post-limiter output trim
+                       causal peak limiter, post-limiter output trim
 ```
 
 A final pass replaces any non-finite sample with silence and records the block
@@ -67,11 +68,12 @@ peak. The engine never lets NaNs escape into the host.
 | `amp-core/src/modfx.rs` | 10 modulation algorithms, LFO shapes, tempo sync |
 | `amp-core/src/timefx.rs` | Six delay engines, feedback, wow/flutter, stereo spread |
 | `amp-core/src/reverb.rs` | Plate, spring, hall, room, chamber and shimmer topologies |
+| `amp-core/src/creativefx.rs` | Granular pitch shifter, lo-fi crusher and envelope auto-wah |
 | `amp-core/src/dynfx.rs` | Gate, four compressor models, tape saturator |
 | `amp-core/src/eqfx.rs` | Three-band EQ, HP/LP and four wah models |
 | `amp-core/src/master.rs` | Stereo width, mono bass, look-ahead limiter, output trim |
 | `amp-core/src/dsp/` | Biquads, saturation, oversampling, convolution, WAV I/O, math |
-| `amp-core/src/params.rs` | The 153-entry parameter table and conversions |
+| `amp-core/src/params.rs` | The 173-entry parameter table and conversions |
 | `amp-core/src/preset/` | Six preset banks, 123 factory sounds |
 | `amp-vst3/src/abi.rs` | VST3 structs, interface ids, vtable layouts |
 | `amp-vst3/src/factory.rs` | `IPluginFactory3`, class ids, module entry points |
@@ -184,10 +186,10 @@ The master path is width → dry/wet → DC blocker → limiter → output trim.
 
 - Width is a mid/side scaling; mono-below removes low-frequency side content
   with a low-pass on the side signal.
-- The limiter looks 1.2 ms ahead inside the current block (no added latency),
-  estimates inter-sample peaks with a Catmull–Rom curve, takes a sliding
-  maximum over the look-ahead window, and applies instant attack with a slow
-  release.
+- The limiter is strictly causal (zero latency): it estimates inter-sample
+  peaks with a Catmull–Rom curve from the current and previous samples and
+  applies instant attack with a slow release. Because no decision depends on a
+  future sample, the envelope is identical at every host block size.
 - The ceiling is a hard guarantee inside the limiter (`-1 dBFS` by default).
 - `Output Level` is applied **after** the limiter, smoothed over a few
   milliseconds, so it always changes the delivered level instead of merely
@@ -229,7 +231,7 @@ loads the real `.so` and exercises the whole host contract (104 checks).
 ### Processor/controller communication
 
 The two halves may live on different threads and the host may not connect them.
-`Shared` holds 153 atomic `f32` values plus a generation counter, the selected
+`Shared` holds 173 atomic `f32` values plus a generation counter, the selected
 program, tempo, sample rate and reported latency. The audio thread reads the
 generation once per block and copies a snapshot only when it changed; there are
 no locks and no allocations on the audio thread.

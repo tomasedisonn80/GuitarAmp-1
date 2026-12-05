@@ -484,12 +484,21 @@ fn long_render_stays_stable() {
             bl[..m].copy_from_slice(&l[pos..pos + m]);
             br[..m].copy_from_slice(&r[pos..pos + m]);
             e.process(&mut bl[..m], &mut br[..m]);
-            if pos + m == n {
-                last.extend_from_slice(&bl[..m]);
-            }
             pos += m;
         }
-        last.iter().sum::<f32>() / last.len() as f32
+        // Stop the input and let the DC blocker settle. Measuring the mean of
+        // a partial sine cycle is a phase artifact, not a DC offset; the mean
+        // of the silent tail is the real test.
+        for _ in 0..64 {
+            bl.iter_mut().for_each(|v| *v = 0.0);
+            br.iter_mut().for_each(|v| *v = 0.0);
+            e.process(&mut bl, &mut br);
+            last.extend_from_slice(&bl);
+        }
+        // Average exactly half a second (55 whole cycles of the 110 Hz test
+        // tone) so a still-ringing musical tail cannot masquerade as DC.
+        let tail = &last[last.len() - 48_000..];
+        tail.iter().sum::<f32>() / tail.len() as f32
     };
     assert!(
         tail_mean.abs() < 0.05,

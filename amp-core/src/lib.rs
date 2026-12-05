@@ -1,8 +1,9 @@
 //! AmpForge — a complete, from-scratch guitar amplifier / effect engine in pure Rust.
 //!
 //! `amp-core` is the whole signal engine: a valve preamp and power-amp simulator,
-//! procedurally-synthesised cabinets, eighteen drive pedals, ten modulation units,
-//! six delay models, six reverbs, a dynamics section, a full mastering strip and a
+//! procedurally-synthesised cabinets, eighteen drive pedals, a granular pitch
+//! shifter, a lo-fi bit-crusher, an envelope auto-wah, ten modulation units, six
+//! delay models, six reverbs, a dynamics section, a full mastering strip and a
 //! preset library. No external crates, no copied DSP code, no C/C++.
 //!
 //! The crate is deliberately host-agnostic: it renders into plain interleaved-free
@@ -20,6 +21,7 @@
 pub mod amp;
 pub mod cab;
 pub mod chain;
+pub mod creativefx;
 pub mod drive;
 pub mod dsp;
 pub mod dynfx;

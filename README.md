@@ -3,9 +3,9 @@
 A complete, from-scratch guitar amplifier and effects plug-in for Linux, macOS
 and Windows. AmpForge is a VST3 that runs a valve-amp engine with **21 amp
 voicings, 12 cabinets, 18 drive pedals, 10 modulation units, 6 delays, 6
-reverbs, dynamics, EQ, tape and a mastering stage** — **153 automatable
-parameters and 123 factory presets**, all in **pure Rust with zero
-dependencies**.
+reverbs, a creative rack (pitch, lo-fi, auto-wah), dynamics, EQ, tape and a
+mastering stage** — **173 automatable parameters and 123 factory presets**,
+all in **pure Rust with zero dependencies**.
 
 No C++ SDK, no bindings crate, no external DSP library, no sampled impulse
 responses. The VST3 binary interface is written by hand from the public
@@ -50,6 +50,10 @@ amp-cli    offline renderer, preset browser, parameter dump
 - **10 modulation units**: chorus, flanger, phaser, tremolo, rotary, vibrato,
   dimension, Uni-Vibe, ring modulator and auto-pan, with four LFO shapes,
   tempo sync, feedback and stereo spread.
+- **Creative rack**: a granular pitch shifter (semitones, octave up/down,
+  detune, grain size), a lo-fi bitcrusher (bit depth, sample-rate reduction,
+  jitter, tone) and an envelope-driven auto-wah with low-pass, band-pass and
+  high-pass modes.
 - **6 delays** (digital, analog, tape, ping-pong, dual and filtered) with tempo
   sync, modulation, tone and stereo width.
 - **6 reverbs** (plate, spring, hall, room, chamber and shimmer) with size,
@@ -57,8 +61,8 @@ amp-cli    offline renderer, preset browser, parameter dump
 - Noise gate with sidechain high-pass, four-model compressor (VCA, FET, opto,
   tube), four wah models with pedal/auto/envelope modes, 3-band EQ plus
   high-pass and low-pass, and a tape saturator.
-- Master section with stereo width, mono-below filter, dry/wet, look-ahead
-  limiter with inter-sample peak detection, and a post-limiter output trim.
+- Master section with stereo width, mono-below filter, dry/wet, a causal peak
+  limiter with inter-sample detection, and a post-limiter output trim.
 
 ## Requirements
 
@@ -104,7 +108,7 @@ so loading one never changes anything the host does not know about.
 
 Other host-facing behaviour:
 
-- **Automation** is supported for all 153 parameters. Parameter changes are
+- **Automation** is supported for all 173 parameters. Parameter changes are
   applied at block boundaries (the last point of each host queue), which keeps
   the engine real-time safe and click-free.
 - **Latency** is reported through `IAudioProcessor::getLatencySamples` and
@@ -128,18 +132,20 @@ machines.
 
 ```
 input trim → phase → input HP/LP
+  → pitch (granular shifter, octaves, detune)
   → noise gate (sidechain HP)
-  → wah (pedal / auto / envelope)
+  → wah (pedal / auto / envelope) → auto-wah
   → compressor (VCA / FET / opto / tube)
   → ╔══════════ oversampled valve domain (1×..8×) ══════════╗
      drive A → amp A ─┐                    drive B → amp B ─┤
                        └──────── routing / blend ───────────┘
   → ╚══════════════════ down-sample (latency matched) ══════╝
   → cab A / cab B (synthesised IR, mic, room)
+  → lo-fi (bits, sample-rate reduction, jitter)
   → modulation → delay → reverb
   → EQ (low shelf, mid peak, high shelf, HP/LP)
   → tape saturator
-  → master (width, mono bass, look-ahead limiter, output trim)
+  → master (width, mono bass, causal peak limiter, output trim)
 ```
 
 ## Command-line tool
@@ -168,9 +174,10 @@ amp-core/
   src/modfx.rs        chorus, flanger, phaser, tremolo, rotary, …
   src/timefx.rs       six delay engines with tempo sync
   src/reverb.rs       plate, spring, hall, room, chamber, shimmer
+  src/creativefx.rs   pitch shifter, lo-fi, auto-wah
   src/dynfx.rs        gate, four compressors, tape saturator
   src/eqfx.rs         3-band EQ plus HP/LP, four wah models
-  src/master.rs       width, mono bass, look-ahead limiter, output trim
+  src/master.rs       width, mono bass, causal peak limiter, output trim
   src/dsp/            filters, saturation, oversampling, convolution, WAV
   src/preset/         six preset banks, 123 sounds
 amp-vst3/
@@ -191,11 +198,12 @@ docs/                 architecture, preset catalogue, build guide
 cargo test --release
 ```
 
-The workspace suite currently runs **195 tests** — 164 engine unit tests, 6
-engine integration tests and 25 VST3/ABI tests — covering DSP behaviour, the
-full chain at several sample rates and block sizes, preset integrity,
-parameter ranges, bus layouts, state round-trips, live controller→processor
-edits and a complete host load.
+The workspace suite currently runs **224 tests** — 175 engine unit tests, 6
+engine integration tests, 9 audio-quality measurements and 34 VST3/ABI tests —
+covering DSP behaviour, the full chain at several sample rates and block sizes,
+aliasing and harmonic integrity, preset loudness, parameter automation,
+bus layouts, state round-trips, live controller→processor edits and a
+complete host load.
 
 The additional C++ harness loads the built `.so` exactly as a host does and
 checks the ABI against the official VST3 headers. It is a development

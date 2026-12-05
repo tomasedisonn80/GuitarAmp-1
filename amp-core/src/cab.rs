@@ -35,7 +35,19 @@ impl CabSlot {
 }
 
 /// Maximum IR length in samples (about 21 ms at 48 kHz).
-pub const MAX_IR: usize = 1024;
+pub const MAX_IR: usize = 2048;
+
+/// IR length for a sample rate: a fixed ~21 ms window, so the cabinet's time
+/// length (and therefore its low-end weight) does not change with the host
+/// sample rate. Capped by [`MAX_IR`] for very high rates.
+fn taps_for(sr: f32) -> usize {
+    ((0.0213 * sr.max(1000.0)) as usize).clamp(256, MAX_IR)
+}
+
+/// Room IRs are shorter than cabinet IRs: ~11 ms is plenty for ambience.
+fn room_taps_for(sr: f32) -> usize {
+    ((0.0107 * sr.max(1000.0)) as usize).clamp(128, MAX_IR)
+}
 
 /// A cabinet + microphone + room section.
 #[derive(Clone, Debug)]
@@ -124,6 +136,11 @@ impl Cab {
         self.on
     }
 
+    /// Length of the active modelled IR at the current sample rate.
+    fn model_ir_len(&self) -> usize {
+        taps_for(self.sr)
+    }
+
     /// Load a user impulse response (mono, any length truncated to [`MAX_IR`]).
     pub fn load_ir(&mut self, samples: &[f32]) -> Result<(), String> {
         if samples.is_empty() {
@@ -132,8 +149,9 @@ impl Cab {
         let mut v = samples.to_vec();
         v.truncate(MAX_IR);
         ir::remove_dc(&mut v);
-        // Unity broadband gain: swapping IRs changes tone, not level.
-        ir::normalize_energy(&mut v, 1.0);
+        // Match the modelled cabinets' in-band loudness so swapping IRs
+        // changes the tone, not the level.
+        ir::normalize_band(&mut v, self.sr, 100.0, 8_000.0, 5.0);
         self.user_ir = Some(v);
         self.signature = 0;
         self.conv_l.reset();
@@ -149,7 +167,10 @@ impl Cab {
 
     /// Length of the active IR in samples.
     pub fn ir_len(&self) -> usize {
-        self.user_ir.as_ref().map(|v| v.len()).unwrap_or(MAX_IR)
+        self.user_ir
+            .as_ref()
+            .map(|v| v.len())
+            .unwrap_or_else(|| self.model_ir_len())
     }
 
     /// Update from the parameter snapshot, rebuilding the IR when needed.
@@ -239,7 +260,7 @@ impl Cab {
 
 /// Synthesis of the short room/ambience IR used by the cab's room control.
 fn synth_room(model: usize, sr: f32) -> (Vec<f32>, Vec<f32>) {
-    let len = MAX_IR;
+    let len = room_taps_for(sr);
     let mut l = vec![0.0f32; len];
     let mut r = vec![0.0f32; len];
     let modes = [
@@ -267,8 +288,8 @@ fn synth_room(model: usize, sr: f32) -> (Vec<f32>, Vec<f32>) {
     ir::add_early_reflections(&mut r, sr, 0x9E02, 0.55, 25.0);
     ir::tilt(&mut l, sr, -3.5);
     ir::tilt(&mut r, sr, -3.0);
-    ir::normalize_energy(&mut l, 1.0);
-    ir::normalize_energy(&mut r, 1.0);
+    ir::normalize_band(&mut l, sr, 100.0, 8_000.0, 2.5);
+    ir::normalize_band(&mut r, sr, 100.0, 8_000.0, 2.5);
     (l, r)
 }
 
@@ -287,7 +308,7 @@ fn signature(model: usize, mic: usize, pos: f32, dist: f32, user: bool) -> u64 {
 /// gives double-tracked guitars their width without phase cancellation.
 pub fn synth_pair(model: usize, mic: usize, pos: f32, dist: f32, sr: f32) -> (Vec<f32>, Vec<f32>) {
     let spec = crate::dsp::ir_spec::cab_spec(model);
-    let len = MAX_IR;
+    let len = taps_for(sr);
     let mut l = vec![0.0f32; len];
     let mut r = vec![0.0f32; len];
     let seed = 0xC0FFEE ^ (model as u32).wrapping_mul(2_654_435_761);
@@ -336,13 +357,12 @@ pub fn synth_pair(model: usize, mic: usize, pos: f32, dist: f32, sr: f32) -> (Ve
     let g = crate::dsp::math::db_to_gain(-spec.spread_db);
     r.iter_mut().for_each(|v| *v *= g);
 
-    // Level-match by energy: a 4x12 and a 1x10 end up the same loudness.
-    // The target is unity broadband gain (L2 norm 1), so a cab never adds
-    // level of its own — the amp, pedals and Output Level own the gain
-    // staging. Peak-normalising here would make the cab roughly +20 dB hot
-    // and force the master limiter to do all the work.
-    ir::normalize_energy(&mut l, 1.0);
-    ir::normalize_energy(&mut r, 1.0);
+    // Level-match in the guitar band: a 4x12 and a 1x10 end up the same
+    // loudness, and because the reference is a frequency range rather than
+    // total energy, an IR synthesized at 96 kHz has exactly the same in-band
+    // level as one at 44.1 kHz. The cab stays a tone block, not a gain stage.
+    ir::normalize_band(&mut l, sr, 100.0, 8_000.0, 5.0);
+    ir::normalize_band(&mut r, sr, 100.0, 8_000.0, 5.0);
     (l, r)
 }
 
@@ -402,7 +422,7 @@ mod tests {
         for model in 0..12 {
             for mic in 0..8 {
                 let (l, r) = synth_pair(model, mic, 5.0, 1.5, sr);
-                assert_eq!(l.len(), MAX_IR);
+                assert_eq!(l.len(), taps_for(sr));
                 assert!(l.iter().chain(r.iter()).all(|v| v.is_finite()));
                 assert!(peak(&l) <= 0.98 + 1e-4, "model {model} mic {mic}");
                 assert!(energy(&l) > 0.1);
@@ -417,12 +437,12 @@ mod tests {
         let mut e = Vec::new();
         for model in 0..12 {
             let (l, _) = synth_pair(model, 0, 5.0, 1.5, sr);
-            e.push(energy(&l));
+            e.push(ir::band_level(&l, sr, 100.0, 8_000.0));
         }
         let min = e.iter().cloned().fold(f32::INFINITY, f32::min);
         let max = e.iter().cloned().fold(0.0f32, f32::max);
         let spread_db = 20.0 * (max / min).log10();
-        assert!(spread_db < 1.0, "cabinets differ by {spread_db:.2} dB");
+        assert!(spread_db < 0.1, "cabinets differ by {spread_db:.2} dB");
     }
 
     #[test]
@@ -540,8 +560,21 @@ mod tests {
         c.load_ir(&ir).unwrap();
         assert_eq!(c.ir_len(), 32);
         c.clear_user_ir();
-        assert_eq!(c.ir_len(), MAX_IR);
+        assert_eq!(c.ir_len(), taps_for(48_000.0));
         assert!(c.load_ir(&[]).is_err());
+    }
+
+    #[test]
+    fn ir_length_follows_the_sample_rate() {
+        // A fixed time window keeps the cabinet's low end consistent when a
+        // host runs at 96 kHz instead of 48 kHz.
+        assert!(taps_for(96_000.0) > taps_for(48_000.0));
+        assert!(taps_for(48_000.0) > taps_for(44_100.0));
+        assert!(taps_for(192_000.0) <= MAX_IR);
+        let a = synth_pair(4, 0, 5.0, 1.5, 44_100.0);
+        let b = synth_pair(4, 0, 5.0, 1.5, 96_000.0);
+        assert!(b.0.len() as f32 > a.0.len() as f32 * 1.9);
+        assert!(a.0.iter().chain(b.0.iter()).all(|v| v.is_finite()));
     }
 
     #[test]

@@ -1,0 +1,62 @@
+# Changelog
+
+All notable changes to AmpForge are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [1.0.0] - 2026-12-05
+
+First public release. AmpForge is a complete guitar amplifier and effects
+VST3 written from scratch in pure Rust, with no external crates and no C++
+SDK linked into the plug-in.
+
+### Added
+
+- **Amplifier engine**: 21 amp voicings (Twin Reverb, Deluxe Reverb, Tweed
+  Bassman, Plexi 100, JCM 800, JVM 410, AC30 Top Boost, AC15, Dual Rectifier,
+  Mark V, 5150, Rockerverb, Soldano SLO, Dumble ODS, Hiwatt DR103, Bogner XTC,
+  Diezel VH4, Friedman BE, Matchless DC30, Jazz Chorus, JTM 45) with four
+  channels, five valve families, sag, bias, tightness, bright and boost
+  controls, and two independently routable amp slots.
+- **Cabinets and microphones**: 12 procedurally synthesised cabinet impulse
+  responses and 8 microphone models, with continuous mic position, distance,
+  room amount, low/high cut, level, pan and phase. No IR files are needed.
+- **Pedals**: 18 drive models with anti-aliased clipping, four wah voicings,
+  a noise gate with sidechain high-pass, and a four-model compressor.
+- **Modulation, delay and reverb**: 10 modulation units with four LFO shapes
+  and tempo sync; 6 delay engines (digital, analog, tape, ping-pong, dual,
+  filtered) with ducking, glide and modulation; 6 reverbs (plate, spring,
+  hall, room, chamber, shimmer) built on FDN, plate and spring topologies.
+- **Tone and mastering**: 3-band EQ with high-pass and low-pass filters, tape
+  saturation, stereo width, mono-below filter, dry/wet, a peak limiter with
+  inter-sample detection, and a post-limiter output trim.
+- **Presets**: 123 factory presets across clean, crunch, rock, metal, blues,
+  funk, country, ambient, bass, lead, acoustic and experimental categories,
+  all level-matched and auditioned through the offline renderer.
+- **Automation**: a fully automatable parameter set covering the whole signal
+  chain, grouped as Input, Gate, Wah, Comp, Drive, Amp, Cab, Modulation, Delay,
+  Reverb, EQ, Output, Engine and MIDI.
+- **VST3 integration**: a hand-written VST3 COM ABI (factory, processor,
+  controller, program list, state streams, MIDI mapping) with no `vst3-sys`
+  crate and no C++ SDK linked into the binary.
+- **Offline tooling**: `ampforge` with preset browsing, parameter inspection,
+  WAV rendering, a synthesized test-pluck generator, per-parameter overrides
+  and a `check` command that renders the whole preset library and fails on
+  clipping, silence or runaway output.
+- **Documentation**: architecture, building, preset reference and validation
+  notes, plus Linux/macOS installers and a cross-platform bundle builder.
+- **Quality gates**: 170+ unit and integration tests, a C++ VST3 host harness
+  used for development validation, and CI that tests, builds and verifies the
+  bundle's exported entry points on every push.
+
+### Notes
+
+- The plug-in is an insert effect, not an instrument; audio-rate MIDI notes are
+  not processed. MIDI CC mapping is provided for host automation.
+- Only the Linux x86_64 bundle is exercised in the development environment;
+  macOS and Windows layouts are built by the same script and CI matrix.
+- The VST3 interface descriptions are used for interoperability only. AmpForge
+  is not affiliated with, or endorsed by, any amplifier manufacturer; product
+  names in the amp model list are tonal references.
+
+[1.0.0]: https://github.com/tomasedisonn80/GuitarAmp-1/releases/tag/v1.0.0

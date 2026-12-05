@@ -186,6 +186,42 @@ pub fn normalize_energy(ir: &mut [f32], target: f32) {
     }
 }
 
+/// Average magnitude of an IR across `lo..hi` Hz.
+///
+/// Energy normalization is bandwidth-dependent: a 96 kHz IR carries content
+/// up to 48 kHz, so its in-band level would drop compared with a 48 kHz IR.
+/// Measuring (and normalizing) the average magnitude over the guitar band
+/// keeps the cabinet's loudness and tonal balance identical at every rate.
+pub fn band_level(ir: &[f32], sr: f32, lo: f32, hi: f32) -> f32 {
+    if ir.is_empty() || sr <= 0.0 {
+        return 0.0;
+    }
+    let points = 24usize;
+    let mut sum = 0.0f32;
+    for k in 0..points {
+        let t = k as f32 / (points - 1) as f32;
+        let f = lo * (hi / lo).powf(t);
+        let w = core::f32::consts::TAU * f / sr;
+        let (mut re, mut im) = (0.0f32, 0.0f32);
+        for (i, x) in ir.iter().enumerate() {
+            let ph = w * i as f32;
+            re += x * ph.cos();
+            im -= x * ph.sin();
+        }
+        sum += (re * re + im * im).sqrt();
+    }
+    sum / points as f32
+}
+
+/// Normalize an IR so its average magnitude across `lo..hi` Hz is `target`.
+pub fn normalize_band(ir: &mut [f32], sr: f32, lo: f32, hi: f32, target: f32) {
+    let avg = band_level(ir, sr, lo, hi);
+    if avg > 1e-9 && avg.is_finite() {
+        let g = target / avg;
+        ir.iter_mut().for_each(|v| *v *= g);
+    }
+}
+
 /// Delay an IR by `n` samples, filling the head with silence.
 pub fn delay_in_place(ir: &mut [f32], n: usize) {
     if n == 0 || n >= ir.len() {

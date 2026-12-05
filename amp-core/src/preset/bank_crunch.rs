@@ -29,7 +29,7 @@ pub static BANK: &[Preset] = &[
             ("Cab A Mic Position", n(6.5)),
             ("Cab A Room", n(10.0)),
             ("Output Level", n(-2.1)),
-            ("Cab A Level", n(-13.4)),
+            ("Cab A Level", n(-19.7)),
         ]
     ),
     preset!(
@@ -59,7 +59,7 @@ pub static BANK: &[Preset] = &[
             ("Reverb Model", c("Spring")),
             ("Reverb Mix", n(20.0)),
             ("Output Level", n(-2.1)),
-            ("Cab A Level", n(-2.0)),
+            ("Cab A Level", n(-10.1)),
         ]
     ),
     preset!(
@@ -80,7 +80,7 @@ pub static BANK: &[Preset] = &[
             ("Cab A Mic", c("SM57")),
             ("Cab A Mic Distance", n(2.5)),
             ("Output Level", n(-2.1)),
-            ("Cab A Level", n(-15.7)),
+            ("Cab A Level", n(-15.9)),
         ]
     ),
     preset!(
@@ -105,7 +105,7 @@ pub static BANK: &[Preset] = &[
             ("Reverb Model", c("Spring")),
             ("Reverb Mix", n(14.0)),
             ("Output Level", n(-2.1)),
-            ("Cab A Level", n(-1.3)),
+            ("Cab A Level", n(-6.7)),
         ]
     ),
     preset!(
@@ -128,7 +128,7 @@ pub static BANK: &[Preset] = &[
             ("Cab A Model", c("4x12 Greenback")),
             ("Cab A Mic", c("SM57")),
             ("Output Level", n(-2.1)),
-            ("Cab A Level", n(-9.2)),
+            ("Cab A Level", n(-17.9)),
         ]
     ),
     preset!(
@@ -155,7 +155,7 @@ pub static BANK: &[Preset] = &[
             ("Reverb Model", c("Plate")),
             ("Reverb Mix", n(8.0)),
             ("Output Level", n(-2.1)),
-            ("Cab A Level", n(-13.1)),
+            ("Cab A Level", n(-19.8)),
         ]
     ),
     preset!(
@@ -178,7 +178,7 @@ pub static BANK: &[Preset] = &[
             ("Cab A Mic Position", n(6.2)),
             ("Cab A Room", n(10.0)),
             ("Output Level", n(-2.1)),
-            ("Cab A Level", n(-12.6)),
+            ("Cab A Level", n(-18.9)),
         ]
     ),
     preset!(
@@ -195,7 +195,7 @@ pub static BANK: &[Preset] = &[
             ("Amp A Treble", n(5.8)),
             ("Amp A Presence", n(5.8)),
             ("Amp A Depth", n(4.5)),
-            ("Amp A Master", n(5.4)),
+            ("Amp A Master", n(4.57)),
             ("Amp A Sag", n(5.5)),
             ("Cab A Model", c("4x12 Vintage 30")),
             ("Cab A Mic", c("SM57")),
@@ -206,7 +206,7 @@ pub static BANK: &[Preset] = &[
             ("Reverb Mix", n(10.0)),
             ("Output Level", n(0.9)),
             ("Limiter Threshold", n(-4.0)),
-            ("Cab A Level", n(-17.8)),
+            ("Cab A Level", n(-24.0)),
         ]
     ),
     preset!(
@@ -244,7 +244,7 @@ pub static BANK: &[Preset] = &[
             ("Reverb Model", c("Plate")),
             ("Reverb Mix", n(12.0)),
             ("Output Level", n(-2.1)),
-            ("Cab A Level", n(-10.7)),
+            ("Cab A Level", n(-16.6)),
         ]
     ),
     preset!(
@@ -271,7 +271,7 @@ pub static BANK: &[Preset] = &[
             ("Reverb Model", c("Room")),
             ("Reverb Mix", n(14.0)),
             ("Output Level", n(-2.1)),
-            ("Cab A Level", n(-9.0)),
+            ("Cab A Level", n(-14.4)),
         ]
     ),
     preset!(
@@ -288,14 +288,14 @@ pub static BANK: &[Preset] = &[
             ("Amp A Treble", n(6.4)),
             ("Amp A Presence", n(6.6)),
             ("Amp A Depth", n(4.5)),
-            ("Amp A Master", n(5.4)),
+            ("Amp A Master", n(4.82)),
             ("Cab A Model", c("4x12 Vintage 30")),
             ("Cab A Mic", c("SM57")),
             ("Cab A Mic Position", n(5.6)),
             ("Cab A Room", n(10.0)),
             ("Output Level", n(0.9)),
             ("Limiter Threshold", n(-4.0)),
-            ("Cab A Level", n(-16.6)),
+            ("Cab A Level", n(-24.0)),
         ]
     ),
     preset!(
@@ -322,7 +322,7 @@ pub static BANK: &[Preset] = &[
             ("Cab A Mic Position", n(6.0)),
             ("Cab A Room", n(12.0)),
             ("Output Level", n(-2.1)),
-            ("Cab A Level", n(-14.4)),
+            ("Cab A Level", n(-20.0)),
         ]
     ),
     preset!(
@@ -356,7 +356,7 @@ pub static BANK: &[Preset] = &[
             ("Reverb Model", c("Plate")),
             ("Reverb Mix", n(10.0)),
             ("Output Level", n(-2.1)),
-            ("Cab A Level", n(-6.9)),
+            ("Cab A Level", n(-14.4)),
         ]
     ),
     preset!(
@@ -372,7 +372,7 @@ pub static BANK: &[Preset] = &[
             ("Amp A Middle", n(5.6)),
             ("Amp A Treble", n(6.0)),
             ("Amp A Presence", n(5.6)),
-            ("Amp A Master", n(5.6)),
+            ("Amp A Master", n(5.52)),
             ("Cab A Model", c("2x12 Greenback")),
             ("Cab A Mic", c("M160")),
             ("Cab A Mic Position", n(5.6)),
@@ -394,7 +394,7 @@ pub static BANK: &[Preset] = &[
             ("Reverb Model", c("Room")),
             ("Reverb Mix", n(18.0)),
             ("Output Level", n(-2.1)),
-            ("Cab A Level", n(-0.7)),
+            ("Cab A Level", n(-11.7)),
         ]
     ),
     preset!(
@@ -426,7 +426,7 @@ pub static BANK: &[Preset] = &[
             ("Reverb Model", c("Spring")),
             ("Reverb Mix", n(14.0)),
             ("Output Level", n(-2.1)),
-            ("Cab A Level", n(-0.4)),
+            ("Cab A Level", n(-5.8)),
         ]
     ),
     preset!(
@@ -460,7 +460,7 @@ pub static BANK: &[Preset] = &[
             ("Cab A Mic", c("SM57")),
             ("Cab A Mic Position", n(6.4)),
             ("Output Level", n(-2.1)),
-            ("Cab A Level", n(-9.4)),
+            ("Cab A Level", n(-15.4)),
         ]
     ),
     preset!(
@@ -498,7 +498,7 @@ pub static BANK: &[Preset] = &[
             ("Reverb Model", c("Spring")),
             ("Reverb Mix", n(16.0)),
             ("Output Level", n(-2.1)),
-            ("Cab A Level", n(-5.3)),
+            ("Cab A Level", n(-13.6)),
         ]
     ),
     preset!(
@@ -525,7 +525,7 @@ pub static BANK: &[Preset] = &[
             ("EQ Mid Gain", n(-1.0)),
             ("EQ Mid Freq", n(700.0)),
             ("Output Level", n(-2.1)),
-            ("Cab A Level", n(-14.5)),
+            ("Cab A Level", n(-19.4)),
         ]
     ),
     preset!(
@@ -547,7 +547,7 @@ pub static BANK: &[Preset] = &[
             ("Amp A Middle", n(5.0)),
             ("Amp A Treble", n(5.6)),
             ("Amp A Presence", n(5.4)),
-            ("Amp A Master", n(5.0)),
+            ("Amp A Master", n(2.42)),
             ("Cab A Model", c("4x12 Vintage 30")),
             ("Cab A Mic", c("R121")),
             ("Cab A Mic Position", n(5.6)),
@@ -557,7 +557,7 @@ pub static BANK: &[Preset] = &[
             ("Reverb Mix", n(12.0)),
             ("Output Level", n(0.9)),
             ("Limiter Threshold", n(-4.0)),
-            ("Cab A Level", n(-20.6)),
+            ("Cab A Level", n(-24.0)),
         ]
     ),
     preset!(
@@ -578,7 +578,7 @@ pub static BANK: &[Preset] = &[
             ("Amp A Middle", n(5.8)),
             ("Amp A Treble", n(6.8)),
             ("Amp A Presence", n(6.4)),
-            ("Amp A Master", n(5.6)),
+            ("Amp A Master", n(5.56)),
             ("Amp A Bright", n(1.0)),
             ("Cab A Model", c("2x12 Alnico")),
             ("Cab A Mic", c("SM57")),
@@ -598,7 +598,7 @@ pub static BANK: &[Preset] = &[
             ("Reverb Model", c("Plate")),
             ("Reverb Mix", n(10.0)),
             ("Output Level", n(-2.1)),
-            ("Cab A Level", n(-10.1)),
+            ("Cab A Level", n(-16.6)),
         ]
     ),
 ];

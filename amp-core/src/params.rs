@@ -118,6 +118,8 @@ pub mod lists {
     pub const OS_QUALITY: &[&str] = &["Eco (1x)", "Standard (2x)", "High (4x)", "Ultra (8x)"];
     /// Input channel handling.
     pub const INPUT_MODES: &[&str] = &["Stereo", "Mono L", "Mono Sum"];
+    /// Envelope-filter response shapes.
+    pub const AW_MODES: &[&str] = &["Lowpass", "Bandpass", "Highpass"];
 }
 
 /// How a parameter maps between its plain range and the 0..1 host range.
@@ -181,7 +183,7 @@ macro_rules! params {
         $( #[doc = concat!("`", $name, "`")] pub const $ident: ParamId = $id; )*
 
         /// Every parameter, in id order.
-        pub static PARAM_INFO: [ParamInfo; 153] = [
+        pub static PARAM_INFO: [ParamInfo; 173] = [
             $( ParamInfo {
                 id: $id, name: $name, group: $group,
                 min: $min, max: $max, default: $def,
@@ -383,6 +385,28 @@ params! {
     // MIDI --------------------------------------------------------------
     151, MIDI_EXP_CC,  "Expression CC",      0.0, 127.0,  11.0, "MIDI", Curve::Lin, Fmt::Int;
     152, MIDI_WAH_CC,  "Wah Pedal CC",       0.0, 127.0,   4.0, "MIDI", Curve::Lin, Fmt::Int;
+
+    // Creative ----------------------------------------------------------
+    153, PITCH_ON,     "Pitch",               0.0,   1.0,   0.0, "Pitch", Curve::Bool, Fmt::Int;
+    154, PITCH_SHIFT,  "Pitch Shift",       -24.0,  24.0,   0.0, "Pitch", Curve::Lin, Fmt::One;
+    155, PITCH_OCT_DOWN,"Pitch Octave Down",  0.0, 100.0,   0.0, "Pitch", Curve::Lin, Fmt::Pct;
+    156, PITCH_OCT_UP,"Pitch Octave Up",     0.0, 100.0,   0.0, "Pitch", Curve::Lin, Fmt::Pct;
+    157, PITCH_DETUNE, "Pitch Detune",      -25.0,  25.0,   0.0, "Pitch", Curve::Lin, Fmt::One;
+    158, PITCH_GRAIN,  "Pitch Grain",       10.0, 120.0,  40.0, "Pitch", Curve::Log, Fmt::Ms;
+    159, PITCH_MIX,    "Pitch Mix",          0.0, 100.0, 100.0, "Pitch", Curve::Lin, Fmt::Pct;
+    160, LOFI_ON,      "LoFi",                0.0,   1.0,   0.0, "LoFi", Curve::Bool, Fmt::Int;
+    161, LOFI_BITS,    "LoFi Bits",           1.0,  16.0,  14.0, "LoFi", Curve::Lin, Fmt::Int;
+    162, LOFI_DIV,     "LoFi Downsample",     1.0,  32.0,   1.0, "LoFi", Curve::Lin, Fmt::Int;
+    163, LOFI_JITTER,  "LoFi Jitter",         0.0, 100.0,   0.0, "LoFi", Curve::Lin, Fmt::Pct;
+    164, LOFI_TONE,    "LoFi Tone",         500.0,16000.0,12000.0, "LoFi", Curve::Log, Fmt::Hz;
+    165, LOFI_MIX,     "LoFi Mix",            0.0, 100.0, 100.0, "LoFi", Curve::Lin, Fmt::Pct;
+    166, AW_ON,        "Auto Wah",            0.0,   1.0,   0.0, "Auto Wah", Curve::Bool, Fmt::Int;
+    167, AW_SENS,      "Auto Wah Sensitivity",0.0,  10.0,   5.0, "Auto Wah", Curve::Lin, Fmt::One;
+    168, AW_ATTACK,    "Auto Wah Attack",     1.0, 200.0,   8.0, "Auto Wah", Curve::Log, Fmt::Ms;
+    169, AW_RELEASE,   "Auto Wah Release",   20.0,1000.0, 180.0, "Auto Wah", Curve::Log, Fmt::Ms;
+    170, AW_RES,       "Auto Wah Resonance",  0.5,  12.0,   3.5, "Auto Wah", Curve::Log, Fmt::Two;
+    171, AW_MODE,      "Auto Wah Mode",       0.0,   2.0,   1.0, "Auto Wah", Curve::Choice(lists::AW_MODES), Fmt::Int;
+    172, AW_MIX,       "Auto Wah Mix",        0.0, 100.0, 100.0, "Auto Wah", Curve::Lin, Fmt::Pct;
 }
 
 /// Number of host parameters.
@@ -390,8 +414,9 @@ pub const PARAM_COUNT: usize = PARAM_INFO.len();
 
 /// Groups in editor order.
 pub const GROUPS: &[&str] = &[
-    "Input", "Gate", "Wah", "Comp", "Drive A", "Drive B", "Amp A", "Amp B", "Routing", "Cab A",
-    "Cab B", "Modulation", "Delay", "Reverb", "EQ", "Tape", "Output", "Engine", "MIDI",
+    "Input", "Pitch", "Gate", "Wah", "Auto Wah", "Comp", "Drive A", "Drive B", "Amp A",
+    "Amp B", "Routing", "Cab A", "Cab B", "LoFi", "Modulation", "Delay", "Reverb", "EQ",
+    "Tape", "Output", "Engine", "MIDI",
 ];
 
 /// Look up a parameter's static info. Panics only on an invalid id (a programming error).

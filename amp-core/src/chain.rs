@@ -1,10 +1,10 @@
 //! The complete signal chain and the engine facade.
 //!
 //! ```text
-//! input ─ trim ─ phase ─ HP/LP ─ gate ─ wah ─ comp
+//! input ─ trim ─ phase ─ HP/LP ─ pitch ─ gate ─ wah ─ auto-wah ─ comp
 //!        └─[ oversampled valve domain ]─ drive A ─ amp A ─┐
 //!                                        drive B ─ amp B ─┤
-//!                                                          ├─ cabs ─ blend
+//!                                                          ├─ cabs ─ blend ─ lo-fi
 //!        ┌─────────────────────────────────────────────────┘
 //!        └─ mod ─ delay ─ reverb ─ EQ ─ tape ─ master (limiter, width)
 //! ```
@@ -15,6 +15,7 @@
 
 use crate::amp::{Amp, AmpSlot};
 use crate::cab::{Cab, CabSlot};
+use crate::creativefx::{AutoWah, LoFi, Pitch};
 use crate::drive::{Drive, DriveSlot};
 use crate::dsp::biquad::{self, StereoBiquad};
 use crate::dsp::math::db_to_gain;
@@ -78,8 +79,10 @@ pub struct Engine {
     in_lp: StereoBiquad,
     layout: usize,
 
+    pitch: Pitch,
     gate: Gate,
     wah: Wah,
+    autowah: AutoWah,
     comp: Comp,
     drive_a: Drive,
     drive_b: Drive,
@@ -87,6 +90,7 @@ pub struct Engine {
     amp_b: Amp,
     cab_a: Cab,
     cab_b: Cab,
+    lofi: LoFi,
     modfx: ModFx,
     delay: Delay,
     reverb: Reverb,
@@ -133,8 +137,10 @@ impl Engine {
             in_hp: StereoBiquad::new(),
             in_lp: StereoBiquad::new(),
             layout: 0,
+            pitch: Pitch::new(),
             gate: Gate::new(),
             wah: Wah::new(),
+            autowah: AutoWah::new(),
             comp: Comp::new(),
             drive_a: Drive::new(DriveSlot::A),
             drive_b: Drive::new(DriveSlot::B),
@@ -142,6 +148,7 @@ impl Engine {
             amp_b: Amp::new(AmpSlot::B),
             cab_a: Cab::new(CabSlot::A),
             cab_b: Cab::new(CabSlot::B),
+            lofi: LoFi::new(),
             modfx: ModFx::new(),
             delay: Delay::new(),
             reverb: Reverb::new(),
@@ -192,11 +199,14 @@ impl Engine {
             v.resize(self.max_block, 0.0);
         }
 
+        self.pitch.prepare(self.sr, self.max_block);
         self.gate.prepare(self.sr, self.max_block);
         self.wah.prepare(self.sr, self.max_block);
+        self.autowah.prepare(self.sr, self.max_block);
         self.comp.prepare(self.sr, self.max_block);
         self.cab_a.prepare(self.sr, self.max_block);
         self.cab_b.prepare(self.sr, self.max_block);
+        self.lofi.prepare(self.sr, self.max_block);
         self.modfx.prepare(self.sr, self.max_block);
         self.delay.prepare(self.sr, self.max_block);
         self.reverb.prepare(self.sr, self.max_block);
@@ -237,8 +247,10 @@ impl Engine {
 
     /// Clear every delay line and filter state (transport stop, preset change).
     pub fn reset(&mut self) {
+        self.pitch.reset();
         self.gate.reset();
         self.wah.reset();
+        self.autowah.reset();
         self.comp.reset();
         self.drive_a.reset();
         self.drive_b.reset();
@@ -246,6 +258,7 @@ impl Engine {
         self.amp_b.reset();
         self.cab_a.reset();
         self.cab_b.reset();
+        self.lofi.reset();
         self.modfx.reset();
         self.delay.reset();
         self.reverb.reset();
@@ -296,8 +309,10 @@ impl Engine {
             .set(biquad::lowpass(self.sr, p.get(params::IN_LPF), 0.707));
         self.layout = p.choice(params::ROUTE_LAYOUT).min(3);
 
+        self.pitch.update(p);
         self.gate.update(p);
         self.wah.update(p);
+        self.autowah.update(p);
         self.comp.update(p);
         self.drive_a.update(p);
         self.drive_b.update(p);
@@ -305,6 +320,7 @@ impl Engine {
         self.amp_b.update(p);
         self.cab_a.update(p);
         self.cab_b.update(p);
+        self.lofi.update(p);
         self.modfx.update(p);
         self.delay.update(p);
         self.reverb.update(p);
@@ -395,9 +411,11 @@ impl Engine {
             }
         }
 
-        // ---- gate, wah, compressor (base rate) ----
+        // ---- pitch, gate, wah, auto-wah, compressor (base rate) ----
+        self.pitch.process(&mut l[..n], &mut r[..n]);
         self.gate.process(&mut l[..n], &mut r[..n]);
         self.wah.process(&mut l[..n], &mut r[..n]);
+        self.autowah.process(&mut l[..n], &mut r[..n]);
         self.comp.process(&mut l[..n], &mut r[..n]);
 
         // ---- valve domain, oversampled ----
@@ -491,6 +509,7 @@ impl Engine {
         }
 
         // ---- post effects (base rate) ----
+        self.lofi.process(&mut l[..n], &mut r[..n]);
         self.modfx.process(&mut l[..n], &mut r[..n]);
         self.delay.process(&mut l[..n], &mut r[..n]);
         self.reverb.process(&mut l[..n], &mut r[..n]);
