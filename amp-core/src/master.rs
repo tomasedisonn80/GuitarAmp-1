@@ -2,9 +2,11 @@
 //!
 //! The limiter looks ahead inside the current block (no added latency), so the
 //! gain reduction is already in place when a transient arrives. The signal path
-//! is width → dry/wet → DC block → limiter → hard ceiling, and the ceiling is a
-//! hard guarantee: no sample ever leaves this stage above it, even with the
-//! limiter switched off.
+//! is width → dry/wet → DC block → limiter → output trim, and the ceiling is a
+//! hard guarantee inside the limiter even when it is switched off. `Output Level`
+//! is a post-limiter trim, so it always changes the level the host receives
+//! instead of merely pushing the limiter harder; a final full-scale clamp keeps
+//! the output below 0 dBFS at every setting.
 
 use crate::dsp::biquad::{self, Biquad};
 use crate::dsp::math::{db_to_gain, flush, one_pole_coef};
@@ -20,6 +22,8 @@ const MAX_SCRATCH: usize = 8192;
 pub struct Master {
     sr: f32,
     gain: f32,
+    gain_now: f32,
+    gain_coef: f32,
     limiter_on: bool,
     ceiling: f32,
     width: f32,
@@ -29,7 +33,7 @@ pub struct Master {
     mono_bass: f32,
     side_lp: Biquad,
     /// Current limiter gain (1.0 = no reduction).
-    gain_now: f32,
+    limiter_gain: f32,
     rel_coef: f32,
     lookahead: usize,
     dc_x1: [f32; 2],
@@ -53,6 +57,8 @@ impl Master {
         Self {
             sr: 48_000.0,
             gain: 1.0,
+            gain_now: 1.0,
+            gain_coef: 0.002,
             limiter_on: true,
             ceiling: 0.891,
             width: 1.0,
@@ -61,7 +67,7 @@ impl Master {
             mix: 1.0,
             mono_bass: 120.0,
             side_lp: Biquad::new(),
-            gain_now: 1.0,
+            limiter_gain: 1.0,
             rel_coef: 0.9999,
             lookahead: 58,
             dc_x1: [0.0; 2],
@@ -84,6 +90,7 @@ impl Master {
         self.lookahead = ((self.sr * LOOKAHEAD_MS / 1000.0).round() as usize).clamp(8, 512);
         self.rel_coef = one_pole_coef(0.15, self.sr);
         self.width_coef = one_pole_coef(0.02, self.sr);
+        self.gain_coef = one_pole_coef(0.008, self.sr);
         self.dc_coef = 1.0 - (core::f32::consts::TAU * 8.0 / self.sr);
         let cap = max_block.clamp(64, MAX_SCRATCH);
         self.sa.resize(cap, 0.0);
@@ -99,7 +106,8 @@ impl Master {
     /// Clear state.
     pub fn reset(&mut self) {
         self.side_lp.reset();
-        self.gain_now = 1.0;
+        self.gain_now = self.gain;
+        self.limiter_gain = 1.0;
         self.width_now = self.width;
         self.dc_x1 = [0.0; 2];
         self.dc_y1 = [0.0; 2];
@@ -116,7 +124,7 @@ impl Master {
 
     /// Read parameters.
     pub fn update(&mut self, p: &Params) {
-        self.gain = db_to_gain(p.get(params::OUT_GAIN));
+        self.gain = db_to_gain(p.get(params::OUT_GAIN)).clamp(0.0, 4.0);
         self.limiter_on = p.on(params::OUT_LIMITER);
         self.ceiling = db_to_gain(p.get(params::OUT_LIMIT_THR)).clamp(0.03, 0.999);
         self.width = (p.get(params::OUT_WIDTH) / 100.0).clamp(0.0, 2.0);
@@ -145,7 +153,7 @@ impl Master {
         }
         let ceiling = self.ceiling;
 
-        // ---- 1. gain, width, dry/wet into the scratch pair ----
+        // ---- 1. width, dry/wet into the scratch pair ----
         let width_coef = self.width_coef;
         let mix = self.mix;
         let mono = self.mono_bass;
@@ -154,8 +162,8 @@ impl Master {
             let in_l = flush(l[i]);
             let in_r = flush(r[i]);
             self.width_now += (self.width - self.width_now) * width_coef;
-            let gl = in_l * self.gain;
-            let gr = in_r * self.gain;
+            let gl = in_l;
+            let gr = in_r;
             let mid = (gl + gr) * 0.5;
             let mut side = (gl - gr) * 0.5 * self.width_now;
             if mono_on {
@@ -230,7 +238,7 @@ impl Master {
             }
 
             // ---- 5. gain envelope: instant attack, slow release ----
-            let mut g = self.gain_now;
+            let mut g = self.limiter_gain;
             for i in 0..n {
                 let target = if self.win[i] > ceiling {
                     ceiling / self.win[i]
@@ -248,7 +256,7 @@ impl Master {
                 l[i] = a;
                 r[i] = b;
             }
-            self.gain_now = g;
+            self.limiter_gain = g;
         } else {
             // Limiter off: only the unbypassable safety ceiling.
             for i in 0..n {
@@ -262,10 +270,27 @@ impl Master {
             };
             self.prev = [self.sa[n - 1], self.sb[n - 1]];
         }
+
+        // ---- 6. post-limiter output trim, then a full-scale safety clamp.
+        // The trim lives after the limiter so it is always audible, even when
+        // the amp is driving the limiter hard. It is smoothed to avoid zipper
+        // noise, and the clamp guarantees nothing leaves above 0 dBFS.
+        let mut trim = self.gain_now;
+        for i in 0..n {
+            trim += (self.gain - trim) * self.gain_coef;
+            l[i] = (l[i] * trim).clamp(-1.0, 1.0);
+            r[i] = (r[i] * trim).clamp(-1.0, 1.0);
+        }
+        self.gain_now = trim;
     }
 
     /// Current limiter gain reduction in dB (<= 0).
     pub fn limiter_reduction_db(&self) -> f32 {
+        20.0 * self.limiter_gain.max(1e-6).log10()
+    }
+
+    /// Current output trim in dB (post-limiter).
+    pub fn output_trim_db(&self) -> f32 {
         20.0 * self.gain_now.max(1e-6).log10()
     }
 }
@@ -341,12 +366,20 @@ mod tests {
                         let mut m = rig(thr, gain, width, mix, true);
                         let (mut l, mut r) = hot_sine(1024, 3.0, 220.0);
                         m.process(&mut l, &mut r);
-                        let ceiling = db_to_gain(thr).clamp(0.03, 0.999);
                         let p = peak(&l, &r);
+                        // The post-limiter trim can lift the ceiling up to full
+                        // scale, but never past it.
                         assert!(
-                            p <= ceiling + 1e-6,
-                            "peak {p} above ceiling {ceiling} at thr={thr} gain={gain} width={width} mix={mix}"
+                            p <= 1.0 + 1e-6,
+                            "peak {p} above full scale at thr={thr} gain={gain} width={width} mix={mix}"
                         );
+                        if gain == 0.0 {
+                            let ceiling = db_to_gain(thr).clamp(0.03, 0.999);
+                            assert!(
+                                p <= ceiling + 1e-6,
+                                "peak {p} above ceiling {ceiling} at unity trim (thr={thr})"
+                            );
+                        }
                     }
                 }
             }
@@ -355,16 +388,24 @@ mod tests {
 
     #[test]
     fn ceiling_holds_with_the_limiter_off() {
-        let mut m = rig(-1.0, 12.0, 100.0, 100.0, false);
+        let mut m = rig(-1.0, 0.0, 100.0, 100.0, false);
         let (mut l, mut r) = hot_sine(2048, 4.0, 110.0);
         m.process(&mut l, &mut r);
         let p = peak(&l, &r);
-        assert!(p <= db_to_gain(-1.0) + 1e-6, "safety ceiling failed: {p}");
+        assert!(
+            p <= db_to_gain(-1.0) + 1e-6,
+            "safety ceiling failed: {p}"
+        );
+        // With trim the output may be louder, but still never above 0 dBFS.
+        let mut m = rig(-1.0, 12.0, 100.0, 100.0, false);
+        let (mut l, mut r) = hot_sine(2048, 4.0, 110.0);
+        m.process(&mut l, &mut r);
+        assert!(peak(&l, &r) <= 1.0 + 1e-6);
     }
 
     #[test]
     fn limiter_holds_across_blocks_and_chunks() {
-        let mut m = rig(-3.0, 9.0, 150.0, 75.0, true);
+        let mut m = rig(-3.0, 0.0, 150.0, 75.0, true);
         let mut worst = 0.0f32;
         for b in 0..8 {
             // Alternating loud/quiet blocks: the release must not overshoot.
@@ -425,8 +466,8 @@ mod tests {
 
     #[test]
     fn limiter_reduces_loud_material() {
-        let mut m = rig(-6.0, 12.0, 100.0, 100.0, true);
-        let (mut l, mut r) = hot_sine(2048, 1.0, 200.0);
+        let mut m = rig(-6.0, 0.0, 100.0, 100.0, true);
+        let (mut l, mut r) = hot_sine(2048, 4.0, 200.0);
         let in_peak = peak(&l, &r);
         m.process(&mut l, &mut r);
         let out_peak = peak(&l, &r);
@@ -436,6 +477,27 @@ mod tests {
             "{in_peak} -> {out_peak} (ceiling {ceiling})"
         );
         assert!(m.limiter_reduction_db() < -3.0, "meter says {}", m.limiter_reduction_db());
+    }
+
+    #[test]
+    fn output_trim_works_on_limited_material() {
+        // A hot signal pins the limiter; the post-limiter trim must still
+        // change the delivered level. This is the bug that made `Output Level`
+        // feel dead on high-gain presets.
+        let (mut l0, mut r0) = hot_sine(2048, 4.0, 200.0);
+        let (mut lm, mut rm) = (l0.clone(), r0.clone());
+        let mut unity = rig(-6.0, 0.0, 100.0, 100.0, true);
+        let mut cut = rig(-6.0, -12.0, 100.0, 100.0, true);
+        unity.process(&mut l0, &mut r0);
+        cut.process(&mut lm, &mut rm);
+        let p0 = peak(&l0, &r0);
+        let pm = peak(&lm, &rm);
+        let ratio = pm / p0.max(1e-9);
+        assert!(
+            (ratio - 0.251).abs() < 0.03,
+            "-12 dB trim gave ratio {ratio} (unity peak {p0})"
+        );
+        assert!(unity.limiter_reduction_db() < -3.0);
     }
 
     #[test]
