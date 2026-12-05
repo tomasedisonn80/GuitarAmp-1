@@ -141,6 +141,60 @@ pub fn brickwall_lowpass(len: usize, cutoff: f32, sr: f32, taps: usize) -> Vec<f
     h
 }
 
+/// Apply a windowed-sinc low pass directly to an IR (design-time only).
+pub fn lowpass_fir(ir: &mut [f32], cutoff: f32, sr: f32, taps: usize) {
+    if ir.is_empty() || cutoff <= 0.0 || sr <= 0.0 {
+        return;
+    }
+    let n = taps.max(9) | 1;
+    let c = (n - 1) / 2;
+    let fc = (cutoff / sr).clamp(0.001, 0.49);
+    let mut h: Vec<f32> = (0..n)
+        .map(|j| {
+            let x = (j as f32 - c as f32) * 2.0 * fc;
+            2.0 * fc * super::math::sinc(x) * blackman(j, n)
+        })
+        .collect();
+    let sum: f32 = h.iter().sum();
+    if sum.abs() > 1e-9 {
+        h.iter_mut().for_each(|v| *v /= sum);
+    }
+    let orig = ir.to_vec();
+    for i in 0..ir.len() {
+        let mut acc = 0.0f32;
+        for (k, hk) in h.iter().enumerate() {
+            if i >= k {
+                acc += orig[i - k] * hk;
+            }
+        }
+        ir[i] = acc;
+    }
+}
+
+/// Scale so the IR's total energy matches `target` (a loudness proxy that does
+/// not favour dark or bright cabinets), then keep the peak inside ±0.98.
+pub fn normalize_energy(ir: &mut [f32], target: f32) {
+    let energy = ir.iter().map(|v| v * v).sum::<f32>().sqrt();
+    if energy > 1e-9 {
+        let g = target / energy;
+        ir.iter_mut().for_each(|v| *v *= g);
+    }
+    let p = ir.iter().fold(0.0f32, |a, b| a.max(b.abs()));
+    if p > 0.98 {
+        let g = 0.98 / p;
+        ir.iter_mut().for_each(|v| *v *= g);
+    }
+}
+
+/// Delay an IR by `n` samples, filling the head with silence.
+pub fn delay_in_place(ir: &mut [f32], n: usize) {
+    if n == 0 || n >= ir.len() {
+        return;
+    }
+    ir.copy_within(0..ir.len() - n, n);
+    ir[..n].iter_mut().for_each(|v| *v = 0.0);
+}
+
 /// Peak-normalise an IR.
 pub fn normalize(ir: &mut [f32], peak: f32) {
     let p = ir.iter().fold(0.0f32, |a, b| a.max(b.abs()));

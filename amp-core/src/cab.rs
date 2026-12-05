@@ -54,7 +54,9 @@ pub struct Cab {
     hp: StereoBiquad,
     lp: StereoBiquad,
     level: f32,
+    level_sm: f32,
     pan: f32,
+    pan_sm: f32,
     phase: bool,
     room: f32,
 }
@@ -77,7 +79,9 @@ impl Cab {
             hp: StereoBiquad::new(),
             lp: StereoBiquad::new(),
             level: 1.0,
+            level_sm: 1.0,
             pan: 0.0,
+            pan_sm: 0.0,
             phase: false,
             room: 0.0,
         }
@@ -95,6 +99,8 @@ impl Cab {
             self.scratch_r.resize(max_block, 0.0);
         }
         self.signature = 0;
+        self.level_sm = self.level;
+        self.pan_sm = self.pan;
         self.reset();
     }
 
@@ -181,26 +187,11 @@ impl Cab {
             self.room_r.set_bypass();
             return;
         }
-        let (mut l, mut r) = synth_pair(model, mic, pos, dist, self.sr);
-        ir::normalize(&mut l, 0.95);
-        ir::normalize(&mut r, 0.95);
+        let (l, r) = synth_pair(model, mic, pos, dist, self.sr);
         self.conv_l.set_ir(&l);
         self.conv_r.set_ir(&r);
-
-        let mut room = vec![0.0f32; (self.sr * 0.06) as usize];
-        ir::modal_ir(
-            &[ir::Mode::new(90.0, 0.6, -8.0, 90.0), ir::Mode::new(240.0, 0.9, -12.0, 60.0)],
-            room.len(),
-            self.sr,
-            0x51AB,
-            0.5,
-            &mut room,
-        );
-        ir::tilt(&mut room, self.sr, -3.0);
-        ir::normalize(&mut room, 0.4);
-        self.room_l.set_ir(&room);
-        let mut room_r = room.clone();
-        room_r.reverse();
+        let (room_l, room_r) = synth_room(model, self.sr);
+        self.room_l.set_ir(&room_l);
         self.room_r.set_ir(&room_r);
     }
 
@@ -222,20 +213,62 @@ impl Cab {
                 r[i] += self.scratch_r[i] * self.room;
             }
         }
+        // Level and pan are smoothed per sample so knob moves never zipper.
+        let lvl_coef = crate::dsp::math::ms_coef(8.0, self.sr);
+        let pan_coef = crate::dsp::math::ms_coef(12.0, self.sr);
         for i in 0..l.len() {
             let (mut a, mut b) = self.hp.process(l[i], r[i]);
             (a, b) = self.lp.process(a, b);
-            a *= self.level;
-            b *= self.level;
+            self.level_sm += (self.level - self.level_sm) * lvl_coef;
+            self.pan_sm += (self.pan - self.pan_sm) * pan_coef;
+            a *= self.level_sm;
+            b *= self.level_sm;
             if self.phase {
                 a = -a;
                 b = -b;
             }
-            let (gl, gr) = crate::dsp::math::pan_gains(self.pan);
-            l[i] = a * gl * 1.4142;
-            r[i] = b * gr * 1.4142;
+            let (gl, gr) = crate::dsp::math::pan_gains(self.pan_sm);
+            // Constant-power pan: 1/sin(45°) restores unity at the centre.
+            const PAN_UNITY: f32 = core::f32::consts::SQRT_2;
+            l[i] = a * gl * PAN_UNITY;
+            r[i] = b * gr * PAN_UNITY;
         }
     }
+}
+
+/// Synthesis of the short room/ambience IR used by the cab's room control.
+fn synth_room(model: usize, sr: f32) -> (Vec<f32>, Vec<f32>) {
+    let len = MAX_IR;
+    let mut l = vec![0.0f32; len];
+    let mut r = vec![0.0f32; len];
+    let modes = [
+        ir::Mode::new(70.0, 0.85, -5.0, 55.0),
+        ir::Mode::new(185.0, 0.7, -8.0, 38.0),
+        ir::Mode::new(640.0, 0.55, -12.0, 22.0),
+    ];
+    ir::modal_ir(
+        &modes,
+        len,
+        sr,
+        0x51AB ^ (model as u32).wrapping_mul(2654435761),
+        0.85,
+        &mut l,
+    );
+    ir::modal_ir(
+        &modes,
+        len,
+        sr,
+        0x51AC ^ (model as u32).wrapping_mul(40503),
+        0.85,
+        &mut r,
+    );
+    ir::add_early_reflections(&mut l, sr, 0x9E01, 0.55, 20.0);
+    ir::add_early_reflections(&mut r, sr, 0x9E02, 0.55, 25.0);
+    ir::tilt(&mut l, sr, -3.5);
+    ir::tilt(&mut r, sr, -3.0);
+    ir::normalize_energy(&mut l, 5.5);
+    ir::normalize_energy(&mut r, 5.5);
+    (l, r)
 }
 
 fn signature(model: usize, mic: usize, pos: f32, dist: f32, user: bool) -> u64 {
@@ -256,22 +289,288 @@ pub fn synth_pair(model: usize, mic: usize, pos: f32, dist: f32, sr: f32) -> (Ve
     let len = MAX_IR;
     let mut l = vec![0.0f32; len];
     let mut r = vec![0.0f32; len];
-    ir::modal_ir(&spec.modes, len, sr, 0xC0FFEE ^ model as u32, spec.noise, &mut l);
-    ir::modal_ir(&spec.modes, len, sr, 0xC0FFEE ^ model as u32, spec.noise, &mut r);
+    let seed = 0xC0FFEE ^ (model as u32).wrapping_mul(2_654_435_761);
+    ir::modal_ir(spec.modes, len, sr, seed, spec.noise * 0.55, &mut l);
+    ir::modal_ir(spec.modes, len, sr, seed ^ 0x55AA, spec.noise * 0.55, &mut r);
 
-    // Mic position: towards the centre adds presence and level.
-    let bright = crate::dsp::math::map_range(pos, 0.0, 10.0, -8.0, 7.0);
-    ir::tilt(&mut l, sr, bright);
-    ir::tilt(&mut r, sr, bright - 0.8);
+    // The pick attack: a very short broadband transient over the cone modes.
+    add_transient(&mut l);
+    add_transient(&mut r);
 
-    // Distance: darker + more early reflections.
-    let dist_db = crate::dsp::math::map_range(dist, 0.0, 10.0, 0.0, -9.0);
-    ir::tilt(&mut l, sr, dist_db);
-    ir::tilt(&mut r, sr, dist_db);
-    ir::add_early_reflections(&mut l, sr, 0x1234 + model as u32, 0.05 + dist * 0.02, 30.0);
-    ir::add_early_reflections(&mut r, sr, 0x9876 + model as u32, 0.05 + dist * 0.02, 34.0);
+    // Cabinet voicing (bright/thick/dark character of the model).
+    ir::tilt(&mut l, sr, spec.character_db);
+    ir::tilt(&mut r, sr, spec.character_db);
 
-    crate::dsp::ir_spec::apply_mic(mic, &mut l, sr);
-    crate::dsp::ir_spec::apply_mic(mic, &mut r, sr);
+    // The two mics of the stereo pair sit a little apart on the cone.
+    let pos_l = pos.clamp(0.0, 9.0);
+    let pos_r = (pos + 1.1).clamp(0.0, 10.0);
+    crate::dsp::ir_spec::apply_mic_full(mic, &mut l, sr, spec.lp, pos_l, dist);
+    crate::dsp::ir_spec::apply_mic_full(mic, &mut r, sr, spec.lp, pos_r, dist);
+
+    // Baffle and floor reflections grow with distance; open backs add an
+    // out-of-phase rear reflection cluster.
+    let amount = 0.10 + dist * 0.012;
+    ir::add_early_reflections(
+        &mut l,
+        sr,
+        0x1234 ^ (model as u32),
+        amount,
+        9.0 + dist * 1.5,
+    );
+    ir::add_early_reflections(
+        &mut r,
+        sr,
+        0x9876 ^ (model as u32),
+        amount * 0.9,
+        11.0 + dist * 1.5,
+    );
+    if spec.open_back {
+        ir::add_early_reflections(&mut l, sr, 0x77AA ^ (model as u32), -0.10, 16.0);
+        ir::add_early_reflections(&mut r, sr, 0x77BB ^ (model as u32), -0.09, 18.0);
+    }
+
+    // Stereo pair: a sub-millisecond arrival difference plus a level offset.
+    let d = (spec.pair_ms * 0.001 * sr) as usize;
+    ir::delay_in_place(&mut r, d.max(1));
+    let g = crate::dsp::math::db_to_gain(-spec.spread_db);
+    r.iter_mut().for_each(|v| *v *= g);
+
+    // Level-match by energy: a 4x12 and a 1x10 end up the same loudness.
+    // Energy target calibrated so a peak-normalised cab is ~0.95 peak: this
+    // keeps every model and mic at the same loudness as the rest of the chain.
+    ir::normalize_energy(&mut l, 11.0);
+    ir::normalize_energy(&mut r, 11.0);
     (l, r)
 }
+
+/// A short alternating burst that gives the IR a real transient instead of a
+/// soft swell: this is the click of the pick reaching the mic diaphragm.
+fn add_transient(ir: &mut [f32]) {
+    let mut amp = 0.85f32;
+    for (n, v) in ir.iter_mut().take(10).enumerate() {
+        *v += if n % 2 == 0 { amp } else { -amp * 0.72 };
+        amp *= 0.68;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::dsp::biquad::Biquad;
+
+    fn peak(ir: &[f32]) -> f32 {
+        ir.iter().fold(0.0f32, |a, b| a.max(b.abs()))
+    }
+
+    fn energy(ir: &[f32]) -> f32 {
+        ir.iter().map(|v| v * v).sum::<f32>().sqrt()
+    }
+
+    /// Fraction of the IR's energy above `f` — a cheap brightness measure.
+    fn band_ratio(ir: &[f32], sr: f32, f: f32) -> f32 {
+        let mut b = Biquad::new();
+        b.set(biquad::highpass(sr, f, 0.707));
+        let mut hi = 0.0f32;
+        let mut all = 0.0f32;
+        for v in ir {
+            let y = b.process(*v);
+            hi += y * y;
+            all += v * v;
+        }
+        hi / all.max(1e-20)
+    }
+
+    fn low_ratio(ir: &[f32], sr: f32, f: f32) -> f32 {
+        let mut b = Biquad::new();
+        b.set(biquad::lowpass(sr, f, 0.707));
+        let mut lo = 0.0f32;
+        let mut all = 0.0f32;
+        for v in ir {
+            let y = b.process(*v);
+            lo += y * y;
+            all += v * v;
+        }
+        lo / all.max(1e-20)
+    }
+
+    #[test]
+    fn every_cab_and_mic_makes_a_bounded_ir() {
+        let sr = 48_000.0;
+        for model in 0..12 {
+            for mic in 0..8 {
+                let (l, r) = synth_pair(model, mic, 5.0, 1.5, sr);
+                assert_eq!(l.len(), MAX_IR);
+                assert!(l.iter().chain(r.iter()).all(|v| v.is_finite()));
+                assert!(peak(&l) <= 0.98 + 1e-4, "model {model} mic {mic}");
+                assert!(energy(&l) > 0.1);
+                assert!(energy(&r) > 0.1);
+            }
+        }
+    }
+
+    #[test]
+    fn cabinets_are_level_matched() {
+        let sr = 48_000.0;
+        let mut e = Vec::new();
+        for model in 0..12 {
+            let (l, _) = synth_pair(model, 0, 5.0, 1.5, sr);
+            e.push(energy(&l));
+        }
+        let min = e.iter().cloned().fold(f32::INFINITY, f32::min);
+        let max = e.iter().cloned().fold(0.0f32, f32::max);
+        let spread_db = 20.0 * (max / min).log10();
+        assert!(spread_db < 1.0, "cabinets differ by {spread_db:.2} dB");
+    }
+
+    #[test]
+    fn cone_centre_is_brighter_than_the_edge() {
+        let sr = 48_000.0;
+        let (centre, _) = synth_pair(4, 0, 0.0, 1.5, sr);
+        let (edge, _) = synth_pair(4, 0, 10.0, 1.5, sr);
+        let bc = band_ratio(&centre, sr, 3500.0);
+        let be = band_ratio(&edge, sr, 3500.0);
+        assert!(bc > be * 1.4, "centre {bc} edge {be}");
+    }
+
+    #[test]
+    fn distance_darkens_the_mic() {
+        let sr = 48_000.0;
+        let (near, _) = synth_pair(3, 0, 5.0, 0.0, sr);
+        let (far, _) = synth_pair(3, 0, 5.0, 10.0, sr);
+        let bn = band_ratio(&near, sr, 3000.0);
+        let bf = band_ratio(&far, sr, 3000.0);
+        assert!(bn > bf * 1.2, "near {bn} far {bf}");
+    }
+
+    #[test]
+    fn microphones_have_distinct_top_ends() {
+        // Isolate the microphone: a flat IR through each mic model.
+        let sr = 48_000.0;
+        let ratio = |mic: usize| {
+            let mut ir = vec![0.0f32; 512];
+            ir[0] = 1.0;
+            crate::dsp::ir_spec::apply_mic_full(mic, &mut ir, sr, 12_000.0, 0.0, 1.0);
+            band_ratio(&ir, sr, 6000.0)
+        };
+        let ribbon = ratio(4);
+        let dynamic = ratio(0);
+        let condenser = ratio(5);
+        assert!(condenser > dynamic, "U87 {condenser} vs SM57 {dynamic}");
+        assert!(dynamic > ribbon, "SM57 {dynamic} vs R121 {ribbon}");
+    }
+
+    #[test]
+    fn cabinets_have_distinct_low_ends() {
+        let sr = 48_000.0;
+        let bass = synth_pair(10, 0, 5.0, 1.5, sr).0;
+        let champ = synth_pair(9, 0, 5.0, 1.5, sr).0;
+        let bl = low_ratio(&bass, sr, 140.0);
+        let cl = low_ratio(&champ, sr, 140.0);
+        assert!(bl > cl * 1.3, "1x15 {bl} vs 1x10 {cl}");
+    }
+
+    fn cab_with(params: &Params) -> Cab {
+        let mut c = Cab::new(CabSlot::A);
+        c.prepare(48_000.0, 512);
+        c.update(params);
+        c
+    }
+
+    #[test]
+    fn silence_in_is_silence_out() {
+        let mut c = cab_with(&Params::new());
+        let mut l = vec![0.0f32; 256];
+        let mut r = vec![0.0f32; 256];
+        for _ in 0..4 {
+            c.process(&mut l, &mut r);
+        }
+        assert!(l.iter().chain(r.iter()).all(|v| v.abs() < 1e-9));
+    }
+
+    #[test]
+    fn phase_inverts_and_pan_moves_the_image() {
+        let mut p = Params::new();
+        p.set(params::CAB_A_LOWCUT, 20.0);
+        p.set(params::CAB_A_HIGHCUT, 20000.0);
+        p.set(params::CAB_A_ROOM, 0.0);
+        let mut normal = cab_with(&p);
+        p.set(params::CAB_A_PHASE, 1.0);
+        let mut flipped = cab_with(&p);
+        p.set(params::CAB_A_PHASE, 0.0);
+        p.set(params::CAB_A_PAN, -100.0);
+        let mut panned = cab_with(&p);
+
+        let mut nl = Vec::new();
+        let mut fl = Vec::new();
+        let mut pl = Vec::new();
+        let mut pr = Vec::new();
+        for block in 0..4 {
+            let mut a = vec![0.0f32; 128];
+            let mut b = vec![0.0f32; 128];
+            if block == 0 {
+                a[0] = 0.5;
+                b[0] = 0.5;
+            }
+            let (mut a2, mut b2) = (a.clone(), b.clone());
+            let (mut a3, mut b3) = (a.clone(), b.clone());
+            normal.process(&mut a, &mut b);
+            flipped.process(&mut a2, &mut b2);
+            panned.process(&mut a3, &mut b3);
+            nl.extend_from_slice(&a);
+            fl.extend_from_slice(&a2);
+            pl.extend_from_slice(&a3);
+            pr.extend_from_slice(&b3);
+        }
+        let dot: f32 = nl.iter().zip(fl.iter()).map(|(x, y)| x * y).sum();
+        let e: f32 = nl.iter().map(|v| v * v).sum();
+        assert!(dot < -0.9 * e, "phase flip did not invert ({dot} vs {e})");
+        let peak_r = pr.iter().fold(0.0f32, |a, b| a.max(b.abs()));
+        let peak_l = pl.iter().fold(0.0f32, |a, b| a.max(b.abs()));
+        assert!(peak_l > 1e-4 && peak_r < peak_l * 0.02, "pan failed {peak_l} {peak_r}");
+    }
+
+    #[test]
+    fn user_ir_is_used_and_can_be_cleared() {
+        let mut c = Cab::new(CabSlot::A);
+        c.prepare(48_000.0, 64);
+        let ir: Vec<f32> = (0..32).map(|i| (-(i as f32) * 0.2).exp()).collect();
+        c.load_ir(&ir).unwrap();
+        assert_eq!(c.ir_len(), 32);
+        c.clear_user_ir();
+        assert_eq!(c.ir_len(), MAX_IR);
+        assert!(c.load_ir(&[]).is_err());
+    }
+
+    #[test]
+    fn room_control_adds_a_tail() {
+        let mut dry = Params::new();
+        dry.set(params::CAB_A_ROOM, 0.0);
+        let mut wet = Params::new();
+        wet.set(params::CAB_A_ROOM, 100.0);
+        let mut a = cab_with(&dry);
+        let mut b = cab_with(&wet);
+        let mut tail_a = 0.0f32;
+        let mut tail_b = 0.0f32;
+        for block in 0..10 {
+            let mut l1 = vec![0.0f32; 128];
+            let mut r1 = vec![0.0f32; 128];
+            let (mut l2, mut r2) = (l1.clone(), r1.clone());
+            if block < 2 {
+                for i in 0..128 {
+                    l1[i] = (i as f32 * 0.2).sin() * 0.4;
+                    r1[i] = l1[i];
+                }
+                l2.copy_from_slice(&l1);
+                r2.copy_from_slice(&r1);
+            }
+            a.process(&mut l1, &mut r1);
+            b.process(&mut l2, &mut r2);
+            if block >= 8 {
+                tail_a += energy(&l1);
+                tail_b += energy(&l2);
+            }
+        }
+        assert!(tail_b > tail_a * 1.2, "room tail {tail_b} vs {tail_a}");
+    }
+}
+
