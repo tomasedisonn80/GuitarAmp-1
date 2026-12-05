@@ -13,7 +13,7 @@
 use core::ffi::c_void;
 use core::ptr;
 use core::sync::atomic::{AtomicI32, AtomicPtr, AtomicU32, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use amp_core::params::{self, Params};
 
@@ -28,6 +28,9 @@ pub struct CtrlInner {
     pub shared: Arc<Shared>,
     /// The processor's block once connected.
     pub peer_shared: AtomicPtr<Shared>,
+    /// Strong reference that keeps `peer_shared` alive even if the host
+    /// releases the processor before the controller.
+    pub peer_hold: Mutex<Option<Arc<Shared>>>,
     /// The processor's `IConnectionPoint`.
     pub peer: AtomicPtr<c_void>,
     /// The host's `IComponentHandler`.
@@ -43,6 +46,7 @@ impl CtrlInner {
         Self {
             shared,
             peer_shared: AtomicPtr::new(ptr::null_mut()),
+            peer_hold: Mutex::new(None),
             peer: AtomicPtr::new(ptr::null_mut()),
             handler: AtomicPtr::new(ptr::null_mut()),
             host: ptr::null_mut(),
@@ -637,7 +641,7 @@ unsafe extern "system" fn pl_set_program_data(
 // ---------------------------------------------------------------------------
 
 unsafe extern "system" fn ctl_map_cc(
-    _this: *mut c_void,
+    this: *mut c_void,
     br: i32,
     ch: i16,
     cc: i16,
@@ -647,12 +651,19 @@ unsafe extern "system" fn ctl_map_cc(
     if id.is_null() {
         return K_RESULT_INVALID_ARGUMENT;
     }
-    let mapped = match cc {
-        1 => Some(params::IN_TRIM),
-        11 => Some(params::WAH_POS),
-        7 => Some(params::AMP_A_GAIN),
-        74 => Some(params::AMP_A_TREBLE),
-        _ => None,
+    let shared = &inner_of(this).shared;
+    let exp_cc = shared.get(params::MIDI_EXP_CC).round() as i16;
+    let wah_cc = shared.get(params::MIDI_WAH_CC).round() as i16;
+    let mapped = if cc == exp_cc {
+        Some(params::OUT_GAIN)
+    } else if cc == wah_cc {
+        Some(params::WAH_POS)
+    } else {
+        match cc {
+            7 => Some(params::AMP_A_GAIN),
+            74 => Some(params::AMP_A_TREBLE),
+            _ => None,
+        }
     };
     match mapped {
         Some(p) => {
@@ -672,6 +683,7 @@ unsafe extern "system" fn ctl_connect(this: *mut c_void, other: *mut c_void) -> 
     inner.peer.store(other, Ordering::Release);
     if other.is_null() {
         inner.peer_shared.store(ptr::null_mut(), Ordering::Release);
+        *inner.peer_hold.lock().unwrap() = None;
         return K_RESULT_INVALID_ARGUMENT;
     }
     let mut prov: *mut c_void = ptr::null_mut();
@@ -680,14 +692,25 @@ unsafe extern "system" fn ctl_connect(this: *mut c_void, other: *mut c_void) -> 
     if r == K_RESULT_OK && !prov.is_null() {
         let pvt = *(prov as *mut *const SharedProviderVtbl);
         let sp = ((*pvt).get_shared)(prov);
-        inner
-            .peer_shared
-            .store(sp as *mut Shared, Ordering::Release);
-        // Adopt the processor's current values into our mirror so the UI shows
-        // the truth even before the host sends a state.
-        if !sp.is_null() {
+        if sp.is_null() {
+            *inner.peer_hold.lock().unwrap() = None;
+            inner.peer_shared.store(ptr::null_mut(), Ordering::Release);
+        } else {
+            // Take a strong reference to the processor's shared block. The
+            // controller can outlive the processor in a host; the raw pointer
+            // alone would then dangle.
+            unsafe {
+                Arc::increment_strong_count(sp as *const Shared);
+                let held = Arc::from_raw(sp as *const Shared);
+                *inner.peer_hold.lock().unwrap() = Some(held);
+            }
+            inner
+                .peer_shared
+                .store(sp as *mut Shared, Ordering::Release);
+            // Adopt the processor's current values into our mirror so the UI
+            // shows the truth even before the host sends a state.
             let mut snap = Params::new();
-            (*(sp as *const Shared)).snapshot(&mut snap);
+            unsafe { (*(sp as *const Shared)).snapshot(&mut snap) };
             inner.shared.store_all(&snap);
         }
         ((*pvt).base.release)(prov);
@@ -699,6 +722,7 @@ unsafe extern "system" fn ctl_disconnect(this: *mut c_void, _other: *mut c_void)
     let inner = inner_of(this);
     inner.peer.store(ptr::null_mut(), Ordering::Release);
     inner.peer_shared.store(ptr::null_mut(), Ordering::Release);
+    *inner.peer_hold.lock().unwrap() = None;
     K_RESULT_OK
 }
 
@@ -1037,6 +1061,27 @@ mod tests {
             let vt = *(c as *mut *const EditControllerVtbl);
             assert!(((*vt).create_view)(c as *mut c_void, name.as_ptr()).is_null());
             drop(Box::from_raw(c));
+        }
+    }
+
+    #[test]
+    fn controller_outlives_the_processor() {
+        // Hosts are allowed to release the processor before the controller.
+        let shared = Arc::new(Shared::new());
+        let p_this = Processor::new(shared.clone()) as *mut c_void;
+        let c_this = Controller::new(shared.clone()) as *mut c_void;
+        unsafe {
+            assert_eq!(ctl_connect(c_this, p_this), K_RESULT_OK);
+            drop(Box::from_raw(p_this as *mut Processor));
+
+            let v = e_get_param_normalized(c_this, params::AMP_A_GAIN);
+            assert!(v.is_finite() && (0.0..=1.0).contains(&v));
+            assert_eq!(
+                e_set_param_normalized(c_this, params::AMP_A_GAIN, 0.25),
+                K_RESULT_OK
+            );
+            assert_eq!(ctl_disconnect(c_this, p_this), K_RESULT_OK);
+            drop(Box::from_raw(c_this as *mut Controller));
         }
     }
 

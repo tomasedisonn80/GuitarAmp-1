@@ -104,7 +104,7 @@ JSON
 if command -v nm >/dev/null 2>&1 && [[ "$OS" != MINGW* && "$OS" != MSYS* && "$OS" != CYGWIN* ]]; then
     SYMBOLS="$(nm -D --defined-only "$DEST" 2>/dev/null || nm -gU "$DEST" 2>/dev/null || true)"
     for sym in GetPluginFactory ModuleEntry ModuleExit InitDll ExitDll; do
-        if ! printf '%s\n' "$SYMBOLS" | grep -q " $sym$"; then
+        if ! printf '%s\n' "$SYMBOLS" | grep -qE "[ _]$sym$"; then
             echo "error: '$DEST' does not export $sym" >&2
             exit 1
         fi

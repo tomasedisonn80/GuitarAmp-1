@@ -10,6 +10,22 @@ First public release. AmpForge is a complete guitar amplifier and effects
 VST3 written from scratch in pure Rust, with no external crates and no C++
 SDK linked into the plug-in.
 
+### Fixed
+
+- The edit controller now takes a strong reference to the processor's shared
+  parameter block, so hosts that release the processor first cannot leave the
+  controller with a dangling pointer.
+- `getLatencySamples` is a pure atomic read; it no longer applies parameter
+  state or rebuilds cabs while the host queries latency.
+- Cab and microphone changes rebuild the impulse response in preallocated
+  buffers. Convolution histories and IR synthesis no longer allocate on the
+  audio thread.
+- Both Expression and Wah CC assignments now drive live parameters (Output
+  Level and Wah Position) and are readable by the controller, instead of
+  pointing at a dead mapping.
+- The declared MSRV is 1.77, matching the language features in use.
+- The macOS bundle check now recognises Mach-O symbol spellings.
+
 ### Added
 
 - **Amplifier engine**: 21 amp voicings (Twin Reverb, Deluxe Reverb, Tweed

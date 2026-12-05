@@ -265,19 +265,30 @@ and the host echoes them back as automation.
 ### Editor
 
 There is no custom editor. The controller is a full `IEditController`, so hosts
-show their generic parameter UI, program list and automation lanes. This is a
-deliberate choice: the plug-in stays a small, dependency-free binary and works
-identically in every VST3 host.
+show their generic parameter UI, program list and automation lanes, and every
+one of the 173 parameters is editable there. This is a deliberate choice: the
+plug-in stays a small, dependency-free binary and works identically in every
+VST3 host. The trade-off is that there is no branded panel, no level meters and
+no spectrum display; all sound design happens through the host's parameter
+list and the factory programs.
 
 ## Real-time rules
 
 - `Engine::prepare` may allocate; call it only from the setup thread.
 - `Engine::process` never allocates, locks or panics on valid input.
-- `Engine::set_params` copies plain values only.
+- `Engine::set_params` copies plain values and never allocates. When a cab's
+  model, mic, position or distance changed, it rebuilds that cab's impulse
+  response in place from buffers sized in `prepare`; that rebuild is
+  allocation-free but heavier than a plain copy, so avoid sweeping cab/mic
+  parameters at audio rate.
 - The VST3 `process` path performs no allocation and no locking; parameter
   snapshots are copied from atomics.
-- Scratch buffers are sized in `prepare` and reused. There are no per-block
-  `Vec` allocations in the audio path.
+- Scratch buffers, convolution histories and IR synthesis buffers are sized in
+  `prepare` and reused. There are no per-block `Vec` allocations in the audio
+  path. Regression tests assert that cab and convolver buffers keep their
+  addresses across parameter changes.
+- `getLatencySamples` is a pure read of an atomic; it never reconfigures the
+  engine or changes parameter state.
 - Denormals are flushed in the recursive filters and feedback paths.
 
 ## Extending the engine

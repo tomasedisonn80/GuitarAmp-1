@@ -62,6 +62,11 @@ pub struct Cab {
     user_ir: Option<Vec<f32>>,
     scratch_l: Vec<f32>,
     scratch_r: Vec<f32>,
+    /// Preallocated IR scratch so parameter changes never allocate.
+    ir_l: Vec<f32>,
+    ir_r: Vec<f32>,
+    room_ir_l: Vec<f32>,
+    room_ir_r: Vec<f32>,
     signature: u64,
     hp: StereoBiquad,
     lp: StereoBiquad,
@@ -87,6 +92,10 @@ impl Cab {
             user_ir: None,
             scratch_l: vec![0.0; crate::MAX_BLOCK_SIZE],
             scratch_r: vec![0.0; crate::MAX_BLOCK_SIZE],
+            ir_l: vec![0.0; MAX_IR],
+            ir_r: vec![0.0; MAX_IR],
+            room_ir_l: vec![0.0; MAX_IR],
+            room_ir_r: vec![0.0; MAX_IR],
             signature: 0,
             hp: StereoBiquad::new(),
             lp: StereoBiquad::new(),
@@ -109,6 +118,12 @@ impl Cab {
         if self.scratch_l.len() < max_block {
             self.scratch_l.resize(max_block, 0.0);
             self.scratch_r.resize(max_block, 0.0);
+        }
+        if self.ir_l.len() < MAX_IR {
+            self.ir_l.resize(MAX_IR, 0.0);
+            self.ir_r.resize(MAX_IR, 0.0);
+            self.room_ir_l.resize(MAX_IR, 0.0);
+            self.room_ir_r.resize(MAX_IR, 0.0);
         }
         self.signature = 0;
         self.level_sm = self.level;
@@ -209,12 +224,20 @@ impl Cab {
             self.room_r.set_bypass();
             return;
         }
-        let (l, r) = synth_pair(model, mic, pos, dist, self.sr);
-        self.conv_l.set_ir(&l);
-        self.conv_r.set_ir(&r);
-        let (room_l, room_r) = synth_room(model, self.sr);
-        self.room_l.set_ir(&room_l);
-        self.room_r.set_ir(&room_r);
+        synth_pair_into(
+            model,
+            mic,
+            pos,
+            dist,
+            self.sr,
+            &mut self.ir_l,
+            &mut self.ir_r,
+        );
+        self.conv_l.set_ir(&self.ir_l);
+        self.conv_r.set_ir(&self.ir_r);
+        synth_room_into(model, self.sr, &mut self.room_ir_l, &mut self.room_ir_r);
+        self.room_l.set_ir(&self.room_ir_l);
+        self.room_r.set_ir(&self.room_ir_r);
     }
 
     /// Process a stereo block.
@@ -259,10 +282,12 @@ impl Cab {
 }
 
 /// Synthesis of the short room/ambience IR used by the cab's room control.
-fn synth_room(model: usize, sr: f32) -> (Vec<f32>, Vec<f32>) {
+fn synth_room_into(model: usize, sr: f32, l: &mut Vec<f32>, r: &mut Vec<f32>) {
     let len = room_taps_for(sr);
-    let mut l = vec![0.0f32; len];
-    let mut r = vec![0.0f32; len];
+    l.clear();
+    l.resize(len, 0.0);
+    r.clear();
+    r.resize(len, 0.0);
     let modes = [
         ir::Mode::new(70.0, 0.85, -5.0, 55.0),
         ir::Mode::new(185.0, 0.7, -8.0, 38.0),
@@ -274,7 +299,7 @@ fn synth_room(model: usize, sr: f32) -> (Vec<f32>, Vec<f32>) {
         sr,
         0x51AB ^ (model as u32).wrapping_mul(2654435761),
         0.85,
-        &mut l,
+        l,
     );
     ir::modal_ir(
         &modes,
@@ -282,15 +307,14 @@ fn synth_room(model: usize, sr: f32) -> (Vec<f32>, Vec<f32>) {
         sr,
         0x51AC ^ (model as u32).wrapping_mul(40503),
         0.85,
-        &mut r,
+        r,
     );
-    ir::add_early_reflections(&mut l, sr, 0x9E01, 0.55, 20.0);
-    ir::add_early_reflections(&mut r, sr, 0x9E02, 0.55, 25.0);
-    ir::tilt(&mut l, sr, -3.5);
-    ir::tilt(&mut r, sr, -3.0);
-    ir::normalize_band(&mut l, sr, 100.0, 8_000.0, 2.5);
-    ir::normalize_band(&mut r, sr, 100.0, 8_000.0, 2.5);
-    (l, r)
+    ir::add_early_reflections(l, sr, 0x9E01, 0.55, 20.0);
+    ir::add_early_reflections(r, sr, 0x9E02, 0.55, 25.0);
+    ir::tilt(l, sr, -3.5);
+    ir::tilt(r, sr, -3.0);
+    ir::normalize_band(l, sr, 100.0, 8_000.0, 2.5);
+    ir::normalize_band(r, sr, 100.0, 8_000.0, 2.5);
 }
 
 fn signature(model: usize, mic: usize, pos: f32, dist: f32, user: bool) -> u64 {
@@ -307,53 +331,86 @@ fn signature(model: usize, mic: usize, pos: f32, dist: f32, user: bool) -> u64 {
 /// Left and right differ by mic position and a small time offset, which is what
 /// gives double-tracked guitars their width without phase cancellation.
 pub fn synth_pair(model: usize, mic: usize, pos: f32, dist: f32, sr: f32) -> (Vec<f32>, Vec<f32>) {
-    let spec = crate::dsp::ir_spec::cab_spec(model);
     let len = taps_for(sr);
     let mut l = vec![0.0f32; len];
     let mut r = vec![0.0f32; len];
+    synth_pair_slices(model, mic, pos, dist, sr, &mut l, &mut r);
+    (l, r)
+}
+
+/// Allocation-free variant used by the live cab: writes into caller-owned
+/// buffers preallocated at `prepare` time.
+pub fn synth_pair_into(
+    model: usize,
+    mic: usize,
+    pos: f32,
+    dist: f32,
+    sr: f32,
+    l: &mut Vec<f32>,
+    r: &mut Vec<f32>,
+) {
+    let len = taps_for(sr);
+    l.clear();
+    l.resize(len, 0.0);
+    r.clear();
+    r.resize(len, 0.0);
+    synth_pair_slices(model, mic, pos, dist, sr, l, r);
+}
+
+fn synth_pair_slices(
+    model: usize,
+    mic: usize,
+    pos: f32,
+    dist: f32,
+    sr: f32,
+    l: &mut [f32],
+    r: &mut [f32],
+) {
+    let spec = crate::dsp::ir_spec::cab_spec(model);
+    let len = l.len().min(r.len());
     let seed = 0xC0FFEE ^ (model as u32).wrapping_mul(2_654_435_761);
-    ir::modal_ir(spec.modes, len, sr, seed, spec.noise * 0.55, &mut l);
-    ir::modal_ir(spec.modes, len, sr, seed ^ 0x55AA, spec.noise * 0.55, &mut r);
+    ir::modal_ir(spec.modes, len, sr, seed, spec.noise * 0.55, l);
+    ir::modal_ir(spec.modes, len, sr, seed ^ 0x55AA, spec.noise * 0.55, r);
 
     // The pick attack: a very short broadband transient over the cone modes.
-    add_transient(&mut l);
-    add_transient(&mut r);
+    add_transient(l);
+    add_transient(r);
 
     // Cabinet voicing (bright/thick/dark character of the model).
-    ir::tilt(&mut l, sr, spec.character_db);
-    ir::tilt(&mut r, sr, spec.character_db);
+    ir::tilt(l, sr, spec.character_db);
+    ir::tilt(r, sr, spec.character_db);
 
     // The two mics of the stereo pair sit a little apart on the cone.
     let pos_l = pos.clamp(0.0, 9.0);
     let pos_r = (pos + 1.1).clamp(0.0, 10.0);
-    crate::dsp::ir_spec::apply_mic_full(mic, &mut l, sr, spec.lp, pos_l, dist);
-    crate::dsp::ir_spec::apply_mic_full(mic, &mut r, sr, spec.lp, pos_r, dist);
+    crate::dsp::ir_spec::apply_mic_full(mic, l, sr, spec.lp, pos_l, dist);
+    crate::dsp::ir_spec::apply_mic_full(mic, r, sr, spec.lp, pos_r, dist);
 
     // Baffle and floor reflections grow with distance; open backs add an
     // out-of-phase rear reflection cluster.
     let amount = 0.10 + dist * 0.012;
     ir::add_early_reflections(
-        &mut l,
+        l,
         sr,
         0x1234 ^ (model as u32),
         amount,
         9.0 + dist * 1.5,
     );
     ir::add_early_reflections(
-        &mut r,
+        r,
         sr,
         0x9876 ^ (model as u32),
         amount * 0.9,
         11.0 + dist * 1.5,
     );
     if spec.open_back {
-        ir::add_early_reflections(&mut l, sr, 0x77AA ^ (model as u32), -0.10, 16.0);
-        ir::add_early_reflections(&mut r, sr, 0x77BB ^ (model as u32), -0.09, 18.0);
+        ir::add_early_reflections(l, sr, 0x77AA ^ (model as u32), -0.10, 16.0);
+        ir::add_early_reflections(r, sr, 0x77BB ^ (model as u32), -0.09, 18.0);
     }
 
     // Stereo pair: a sub-millisecond arrival difference plus a level offset.
     let d = (spec.pair_ms * 0.001 * sr) as usize;
-    ir::delay_in_place(&mut r, d.max(1));
+    ir::delay_in_place(r, d.max(1));
     let g = crate::dsp::math::db_to_gain(-spec.spread_db);
     r.iter_mut().for_each(|v| *v *= g);
 
@@ -361,9 +418,8 @@ pub fn synth_pair(model: usize, mic: usize, pos: f32, dist: f32, sr: f32) -> (Ve
     // loudness, and because the reference is a frequency range rather than
     // total energy, an IR synthesized at 96 kHz has exactly the same in-band
     // level as one at 44.1 kHz. The cab stays a tone block, not a gain stage.
-    ir::normalize_band(&mut l, sr, 100.0, 8_000.0, 5.0);
-    ir::normalize_band(&mut r, sr, 100.0, 8_000.0, 5.0);
-    (l, r)
+    ir::normalize_band(l, sr, 100.0, 8_000.0, 5.0);
+    ir::normalize_band(r, sr, 100.0, 8_000.0, 5.0);
 }
 
 /// A short alternating burst that gives the IR a real transient instead of a
@@ -414,6 +470,30 @@ mod tests {
             all += v * v;
         }
         lo / all.max(1e-20)
+    }
+
+    #[test]
+    fn live_ir_changes_reuse_allocated_buffers() {
+        // A host can change cab/mic parameters at any time; the rebuild must
+        // not reallocate on the audio thread.
+        let mut cab = Cab::new(CabSlot::A);
+        cab.prepare(48_000.0, 64);
+        let mut p = crate::params::Params::new();
+        cab.update(&p);
+        let l_ptr = cab.ir_l.as_ptr();
+        let l_cap = cab.ir_l.capacity();
+        let r_ptr = cab.ir_r.as_ptr();
+        let r_cap = cab.ir_r.capacity();
+        let room_ptr = cab.room_ir_l.as_ptr();
+        let room_cap = cab.room_ir_l.capacity();
+        p.set(crate::params::CAB_A_MODEL, 7.0);
+        cab.update(&p);
+        assert_eq!(cab.ir_l.as_ptr(), l_ptr, "left IR reallocated");
+        assert_eq!(cab.ir_l.capacity(), l_cap);
+        assert_eq!(cab.ir_r.as_ptr(), r_ptr, "right IR reallocated");
+        assert_eq!(cab.ir_r.capacity(), r_cap);
+        assert_eq!(cab.room_ir_l.as_ptr(), room_ptr, "room IR reallocated");
+        assert_eq!(cab.room_ir_l.capacity(), room_cap);
     }
 
     #[test]

@@ -2,7 +2,7 @@
 
 ## Prerequisites
 
-- Rust 1.75 or newer (edition 2021). Install from <https://rustup.rs>.
+- Rust 1.77 or newer (edition 2021). Install from <https://rustup.rs>.
 - Linux: a normal build toolchain (`cc`, `binutils` for `strip`/`nm`).
 - macOS: Xcode command-line tools.
 - Windows: the MSVC Rust toolchain and Visual Studio Build Tools.

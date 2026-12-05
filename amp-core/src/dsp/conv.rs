@@ -128,6 +128,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn set_ir_reuses_its_buffer() {
+        let mut c = Convolver::new(128, 2048);
+        c.set_ir(&vec![0.1f32; 1_700]);
+        let ptr = c.ir_rev.as_ptr();
+        let cap = c.ir_rev.capacity();
+        c.set_ir(&vec![0.2f32; 300]);
+        assert_eq!(c.ir_rev.as_ptr(), ptr, "IR buffer reallocated");
+        assert_eq!(c.ir_rev.capacity(), cap);
+    }
+
+    #[test]
     fn convolver_matches_direct_convolution() {
         let ir: Vec<f32> = (0..64).map(|i| (i as f32 * 0.21).sin() * (-i as f32 * 0.02).exp()).collect();
         let input: Vec<f32> = (0..256).map(|i| (i as f32 * 0.05).sin()).collect();

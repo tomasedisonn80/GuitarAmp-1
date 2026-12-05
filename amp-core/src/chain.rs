@@ -352,6 +352,19 @@ impl Engine {
         self.os_up_l.latency() as u32
     }
 
+    /// Latency (base-rate samples) for an `ENG_OS` choice, without mutating or
+    /// touching a live engine. Real-time safe and suitable for the host's
+    /// `getLatencySamples` from any thread.
+    pub fn latency_for_os_choice(choice: usize) -> u32 {
+        let factor = match choice {
+            0 => 1,
+            1 => 2,
+            2 => 4,
+            _ => 8,
+        };
+        crate::dsp::oversample::Oversampler::latency_for_factor(factor) as u32
+    }
+
     /// Engine description.
     pub fn info(&self) -> EngineInfo {
         EngineInfo {

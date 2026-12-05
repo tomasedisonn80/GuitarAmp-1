@@ -423,22 +423,15 @@ unsafe extern "system" fn a_can_process_sample_size(_this: *mut c_void, size: i3
 }
 
 unsafe extern "system" fn a_get_latency_samples(this: *mut c_void) -> u32 {
+    // Pure read: latency depends only on the oversampling choice. Never touch
+    // the engine here — this may be called from the UI thread while audio runs.
     let inner = inner_of(this);
-    // The controller can change oversampling between process calls. Pull the
-    // pending values in before answering so the host does not ask again (or
-    // worse, compensate with stale latency).
-    let gen = inner.shared.generation();
-    if gen != inner.generation {
-        inner.shared.snapshot(&mut inner.params);
-        inner.engine.set_params(&inner.params);
-        inner.generation = gen;
-        inner.latency = inner.engine.latency();
-        inner
-            .shared
-            .reported_latency
-            .store(inner.latency, Ordering::Relaxed);
-    }
-    inner.latency
+    let choice = inner.shared.get(params::ENG_OS) as usize;
+    inner
+        .shared
+        .reported_latency
+        .store(Engine::latency_for_os_choice(choice), Ordering::Relaxed);
+    Engine::latency_for_os_choice(choice)
 }
 
 unsafe extern "system" fn a_setup_processing(
@@ -822,7 +815,7 @@ unsafe extern "system" fn u_set_unit_program_data(
 // ---------------------------------------------------------------------------
 
 unsafe extern "system" fn m_map_cc(
-    _this: *mut c_void,
+    this: *mut c_void,
     bus: i32,
     channel: i16,
     cc: i16,
@@ -832,13 +825,22 @@ unsafe extern "system" fn m_map_cc(
     if id.is_null() {
         return K_RESULT_INVALID_ARGUMENT;
     }
-    let mapped = match cc {
-        // Expression, modulation and wah-friendly CCs.
-        1 => Some(params::IN_TRIM),
-        11 => Some(params::WAH_POS),
-        7 => Some(params::AMP_A_GAIN),
-        74 => Some(params::AMP_A_TREBLE),
-        _ => None,
+    // Expression and wah pedals are user-assignable; the remaining CCs keep
+    // their conventional assignments. Mapping is a pure read of the shared
+    // parameter block, so it is safe from the host's MIDI thread.
+    let shared = &inner_of(this).shared;
+    let exp_cc = shared.get(params::MIDI_EXP_CC).round() as i16;
+    let wah_cc = shared.get(params::MIDI_WAH_CC).round() as i16;
+    let mapped = if cc == exp_cc {
+        Some(params::OUT_GAIN)
+    } else if cc == wah_cc {
+        Some(params::WAH_POS)
+    } else {
+        match cc {
+            7 => Some(params::AMP_A_GAIN),
+            74 => Some(params::AMP_A_TREBLE),
+            _ => None,
+        }
     };
     match mapped {
         Some(p) => {
@@ -998,6 +1000,27 @@ pub unsafe fn query_for_test(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn midi_map_follows_assignment_parameters() {
+        let shared = Arc::new(Shared::new());
+        let p = Processor::new(shared.clone());
+        unsafe {
+            let this = &*p as *const Processor as *mut c_void;
+            let mut id = 0u32;
+            assert_eq!(m_map_cc(this, 0, 0, 11, &mut id), K_RESULT_OK);
+            assert_eq!(id, params::OUT_GAIN);
+            assert_eq!(m_map_cc(this, 0, 0, 4, &mut id), K_RESULT_OK);
+            assert_eq!(id, params::WAH_POS);
+            assert_eq!(m_map_cc(this, 0, 0, 7, &mut id), K_RESULT_OK);
+            assert_eq!(id, params::AMP_A_GAIN);
+
+            shared.set(params::MIDI_EXP_CC, 20.0);
+            assert_eq!(m_map_cc(this, 0, 0, 11, &mut id), K_RESULT_FALSE);
+            assert_eq!(m_map_cc(this, 0, 0, 20, &mut id), K_RESULT_OK);
+            assert_eq!(id, params::OUT_GAIN);
+        }
+    }
 
     #[test]
     fn processor_round_trips_audio() {

@@ -175,17 +175,23 @@ impl Oversampler {
         self.max_block
     }
 
-    /// Added round-trip latency in base-rate samples.
-    ///
-    /// Each 2x stage contributes `2 * half_c / 2^stage` base samples for the
-    /// up/down pair (33 taps at stage 0, 17 taps above).
-    pub fn latency(&self) -> usize {
-        match self.factor {
+    /// Latency for an arbitrary factor, without constructing an `Oversampler`.
+    /// The host's `getLatencySamples` needs this from any thread.
+    pub fn latency_for_factor(factor: usize) -> usize {
+        match factor {
             1 => 0,
             2 => 16,
             4 => 20,
             _ => 22,
         }
+    }
+
+    /// Added round-trip latency in base-rate samples.
+    ///
+    /// Each 2x stage contributes `2 * half_c / 2^stage` base samples for the
+    /// up/down pair (33 taps at stage 0, 17 taps above).
+    pub fn latency(&self) -> usize {
+        Self::latency_for_factor(self.factor)
     }
 
     /// Clear filter state.

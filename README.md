@@ -66,7 +66,7 @@ amp-cli    offline renderer, preset browser, parameter dump
 
 ## Requirements
 
-- Rust **1.75 or newer**, edition 2021.
+- Rust **1.77 or newer**, edition 2021.
 - A VST3 host (any DAW or a VST3 host such as REAPER, Bitwig, Cubase, Studio
   One, Ardour, Carla…).
 - Linux x86_64 is the tested build target. The engine, ABI and build script are
@@ -94,9 +94,10 @@ background service and no network access.
 ## Using it in a DAW
 
 Insert AmpForge on a mono or stereo track. It exposes every control as a
-standard VST3 parameter, so any host can edit it through its generic panel —
-no custom editor is required. Parameters are grouped exactly as the signal
-flows:
+standard VST3 parameter, so any host can edit it through its generic panel.
+There is no custom GUI: all 173 controls are available, but the look comes
+from the host. Parameters are arranged in signal-flow order, with utility
+groups last:
 
 `Input → Gate → Wah → Comp → Drive A → Drive B → Amp A → Amp B → Routing →
 Cab A → Cab B → Modulation → Delay → Reverb → EQ → Tape → Output → Engine →
@@ -115,10 +116,11 @@ Other host-facing behaviour:
   matches the oversampler exactly, so host delay compensation stays aligned.
 - **Tails** are reported as infinite: delay and reverb feedback can ring after
   the input stops.
-- **MIDI mapping** is exposed through `IMidiMapping`: the current map sends
-  CC1 to Input Trim, CC7 to Amp A Gain, CC11 to Wah Position and CC74 to Amp A
-  Treble. Audio-rate MIDI notes are not processed — AmpForge is an insert
-  effect, not an instrument.
+- **MIDI mapping** is exposed through `IMidiMapping`: Expression CC (default
+  11) controls Output Level, Wah Pedal CC (default 4) controls Wah Position,
+  CC7 controls Amp A Gain and CC74 controls Amp A Treble. Both CC assignments
+  are editable parameters. Audio-rate MIDI notes are not processed — AmpForge
+  is an insert effect, not an instrument.
 - **Oversampling** runs the non-linear valve domain at 1×, 2×, 4× or 8× the
   host rate (default 4×). Drop to 2× for lighter CPU use; the latency-matched
   filters keep the track aligned when you switch.

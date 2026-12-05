@@ -124,21 +124,20 @@ pub fn tilt(ir: &mut [f32], sr: f32, tilt_db: f32) {
 
 /// Windowed-sinc low pass applied directly to an IR.
 pub fn brickwall_lowpass(len: usize, cutoff: f32, sr: f32, taps: usize) -> Vec<f32> {
-    let n = taps.max(9) | 1;
+    let n = (taps.max(9) | 1).min(63);
     let c = (n - 1) / 2;
     let fc = (cutoff / sr).clamp(0.001, 0.49);
-    let mut h: Vec<f32> = (0..n)
-        .map(|j| {
-            let x = (j as f32 - c as f32) * 2.0 * fc;
-            2.0 * fc * super::math::sinc(x) * blackman(j, n)
-        })
-        .collect();
-    let sum: f32 = h.iter().sum();
+    let mut h = [0.0f32; 64];
+    for j in 0..n {
+        let x = (j as f32 - c as f32) * 2.0 * fc;
+        h[j] = 2.0 * fc * super::math::sinc(x) * blackman(j, n);
+    }
+    let sum: f32 = h[..n].iter().sum();
     if sum.abs() > 1e-9 {
-        h.iter_mut().for_each(|v| *v /= sum);
+        h[..n].iter_mut().for_each(|v| *v /= sum);
     }
     let _ = len;
-    h
+    h[..n].to_vec()
 }
 
 /// Apply a windowed-sinc low pass directly to an IR (design-time only).
@@ -146,25 +145,28 @@ pub fn lowpass_fir(ir: &mut [f32], cutoff: f32, sr: f32, taps: usize) {
     if ir.is_empty() || cutoff <= 0.0 || sr <= 0.0 {
         return;
     }
-    let n = taps.max(9) | 1;
+    // Allocation-free: this runs when a host changes a cab/mic parameter, so
+    // it must not touch the heap. The IR is at most `MAX_IR` taps.
+    let n = (taps.max(9) | 1).min(63);
     let c = (n - 1) / 2;
     let fc = (cutoff / sr).clamp(0.001, 0.49);
-    let mut h: Vec<f32> = (0..n)
-        .map(|j| {
-            let x = (j as f32 - c as f32) * 2.0 * fc;
-            2.0 * fc * super::math::sinc(x) * blackman(j, n)
-        })
-        .collect();
-    let sum: f32 = h.iter().sum();
-    if sum.abs() > 1e-9 {
-        h.iter_mut().for_each(|v| *v /= sum);
+    let mut h = [0.0f32; 64];
+    for j in 0..n {
+        let x = (j as f32 - c as f32) * 2.0 * fc;
+        h[j] = 2.0 * fc * super::math::sinc(x) * blackman(j, n);
     }
-    let orig = ir.to_vec();
-    for i in 0..ir.len() {
+    let sum: f32 = h[..n].iter().sum();
+    if sum.abs() > 1e-9 {
+        h[..n].iter_mut().for_each(|v| *v /= sum);
+    }
+    let len = ir.len().min(crate::cab::MAX_IR);
+    let mut orig = [0.0f32; crate::cab::MAX_IR];
+    orig[..len].copy_from_slice(&ir[..len]);
+    for i in 0..len {
         let mut acc = 0.0f32;
-        for (k, hk) in h.iter().enumerate() {
+        for k in 0..n {
             if i >= k {
-                acc += orig[i - k] * hk;
+                acc += orig[i - k] * h[k];
             }
         }
         ir[i] = acc;
