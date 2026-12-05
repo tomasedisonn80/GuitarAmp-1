@@ -166,6 +166,7 @@ pub mod bank_creative;
 pub mod bank_crunch;
 pub mod bank_metal;
 pub mod bank_rock;
+pub mod bank_signature;
 
 /// Every factory preset, in browser order.
 pub fn presets() -> &'static [Preset] {
@@ -179,6 +180,7 @@ pub fn presets() -> &'static [Preset] {
         v.extend_from_slice(bank_ambient::BANK);
         v.extend_from_slice(bank_acoustic_bass::BANK);
         v.extend_from_slice(bank_creative::BANK);
+        v.extend_from_slice(bank_signature::BANK);
         v
     })
 }

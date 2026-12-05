@@ -40,6 +40,15 @@ SDK linked into the plug-in.
 
 ### Added
 
+- **Signature preset bank**: 12 new factory sounds in the thin categories — five
+  funk presets (envelope wah, octave funk, phaser rhythm), three country
+  presets (Bakersfield slap, Nashville Klon, pedal-steel vibrato) and four
+  lead presets (arena JVM, class-A glass, Mark V fusion, Rockerverb slow burn).
+  The library now has 155 presets across 11 categories.
+- **"Wah Machine" and friends**: the new presets exercise the envelope wah,
+  octave-up pitch voice, dual delay, tape echo and spring/plate reverbs in
+  musical combinations rather than as isolated effects.
+
 - **Amplifier engine**: 21 amp voicings (Twin Reverb, Deluxe Reverb, Tweed
   Bassman, Plexi 100, JCM 800, JVM 410, AC30 Top Boost, AC15, Dual Rectifier,
   Mark V, 5150, Rockerverb, Soldano SLO, Dumble ODS, Hiwatt DR103, Bogner XTC,

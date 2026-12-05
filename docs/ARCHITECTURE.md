@@ -74,7 +74,7 @@ peak. The engine never lets NaNs escape into the host.
 | `amp-core/src/master.rs` | Stereo width, mono bass, look-ahead limiter, output trim |
 | `amp-core/src/dsp/` | Biquads, saturation, oversampling, convolution, WAV I/O, math |
 | `amp-core/src/params.rs` | The 173-entry parameter table and conversions |
-| `amp-core/src/preset/` | Seven preset banks, 143 factory sounds |
+| `amp-core/src/preset/` | Eight preset banks, 155 factory sounds |
 | `amp-vst3/src/abi.rs` | VST3 structs, interface ids, vtable layouts |
 | `amp-vst3/src/factory.rs` | `IPluginFactory3`, class ids, module entry points |
 | `amp-vst3/src/processor.rs` | `IComponent`, `IAudioProcessor`, unit info, MIDI mapping, connection point |

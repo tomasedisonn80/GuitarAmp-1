@@ -4,7 +4,7 @@ A complete, from-scratch guitar amplifier and effects plug-in for Linux, macOS
 and Windows. AmpForge is a VST3 that runs a valve-amp engine with **21 amp
 voicings, 12 cabinets, 18 drive pedals, 10 modulation units, 6 delays, 6
 reverbs, a creative rack (pitch, lo-fi, auto-wah), dynamics, EQ, tape and a
-mastering stage** — **173 automatable parameters and 143 factory presets**,
+mastering stage** — **173 automatable parameters and 155 factory presets**,
 all in **pure Rust with zero dependencies**.
 
 No C++ SDK, no bindings crate, no external DSP library, no sampled impulse
@@ -103,7 +103,7 @@ groups last:
 Cab A → Cab B → Modulation → Delay → Reverb → EQ → Tape → Output → Engine →
 MIDI`
 
-The **143 factory presets** are available through the host's program list.
+The **155 factory presets** are available through the host's program list.
 Preset names are unique, and every preset is a sparse set of parameter values,
 so loading one never changes anything the host does not know about.
 
@@ -182,7 +182,7 @@ amp-core/
   src/eqfx.rs         3-band EQ plus HP/LP, four wah models
   src/master.rs       width, mono bass, causal peak limiter, output trim
   src/dsp/            filters, saturation, oversampling, convolution, WAV
-  src/preset/         seven preset banks, 143 sounds
+  src/preset/         eight preset banks, 155 sounds
 amp-vst3/
   src/abi.rs          hand-written VST3 structs, IIDs and vtables
   src/processor.rs    IComponent + IAudioProcessor + unit info + MIDI mapping
