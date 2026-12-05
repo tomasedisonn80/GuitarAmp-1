@@ -114,7 +114,9 @@ Other host-facing behaviour:
   block-rate automation, not sample-accurate; cab/mic changes rebuild that
   cabinet's convolution state, so avoid automating those at audio rate.
 - **Latency** is reported through `IAudioProcessor::getLatencySamples` and
-  matches the oversampler exactly, so host delay compensation stays aligned.
+  matches the oversampler exactly. A UI change of oversampling asks the host
+  to restart with `kLatencyChanged`; hosts that automate that parameter should
+  re-query the latency.
 - **Tails** are reported as infinite: delay and reverb feedback can ring after
   the input stops.
 - **MIDI mapping** is exposed through `IMidiMapping`: Expression CC (default
@@ -201,8 +203,8 @@ docs/                 architecture, preset catalogue, build guide
 cargo test --release
 ```
 
-The workspace suite currently runs **230 tests** — 178 engine unit tests, 6
-engine integration tests, 9 audio-quality measurements and 37 VST3/ABI tests —
+The workspace suite currently runs **232 tests** — 178 engine unit tests, 6
+engine integration tests, 9 audio-quality measurements and 39 VST3/ABI tests —
 covering DSP behaviour, the full chain at several sample rates and block sizes,
 aliasing and harmonic integrity, preset loudness, parameter automation,
 bus layouts, state round-trips, live controller→processor edits and a
@@ -246,6 +248,9 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design,
 - Cabinets are synthesised; loading external IR files is not implemented.
 - The build script assembles Linux, macOS and Windows bundle layouts, but only
   the Linux build is exercised in this repository's test environment.
+- Presets are peak-matched to 0.70 rather than loudness-normalised. Clean and
+  ambient sounds intentionally sit lower in RMS than limited high-gain sounds;
+  each preset's Output Level is a musical trim, not a loudness target.
 - Presets are local factory programs; there is no cloud sync or preset store.
 
 ## Licence

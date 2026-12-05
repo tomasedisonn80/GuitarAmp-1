@@ -195,7 +195,7 @@ cargo test --release
 
 ## Release checklist
 
-1. `cargo test --release` — all 230 tests pass.
+1. `cargo test --release` — all 232 tests pass.
 2. `./scripts/build_bundle.sh` — bundle builds, exports verified.
 3. `/tmp/abi/abi_harness dist/.../AmpForge.so` — 157 checks pass.
 4. `cargo run --release -p amp-cli -- tone /tmp/check.wav --preset "Recto Modern"`

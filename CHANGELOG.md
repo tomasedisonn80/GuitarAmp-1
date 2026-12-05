@@ -37,6 +37,15 @@ SDK linked into the plug-in.
   sub-categories as the runtime factory.
 - Connected controllers keep their parameter mirror and program index in sync
   with the processor's shared block.
+- Blocks larger than 512 samples are no longer truncated: `prepare` rebuilds
+  every oversampler for the host's real block size. Regression tests compare
+  1, 512, 1024 and 2048-sample renders, and the VST3 processor is tested with
+  a 2048-sample block.
+- Controller `setState`/`setComponentState` now apply values, program and
+  tempo to both the live processor block and the local mirror, and `getState`
+  reads the live block. Program-data selection updates both indices.
+- A disconnect can no longer free the shared block under a concurrent reader;
+  adopted blocks are retained for the controller's lifetime.
 
 ### Added
 

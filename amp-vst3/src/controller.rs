@@ -31,6 +31,10 @@ pub struct CtrlInner {
     /// Strong reference that keeps `peer_shared` alive even if the host
     /// releases the processor before the controller.
     pub peer_hold: Mutex<Option<Arc<Shared>>>,
+    /// Blocks adopted earlier. A concurrent reader may still hold a raw
+    /// pointer to one of them, so they are kept alive for the controller's
+    /// lifetime instead of being dropped on disconnect.
+    retired_peer_holds: Mutex<Vec<Arc<Shared>>>,
     /// The processor's `IConnectionPoint`.
     pub peer: AtomicPtr<c_void>,
     /// The host's `IComponentHandler`.
@@ -47,6 +51,7 @@ impl CtrlInner {
             shared,
             peer_shared: AtomicPtr::new(ptr::null_mut()),
             peer_hold: Mutex::new(None),
+            retired_peer_holds: Mutex::new(Vec::new()),
             peer: AtomicPtr::new(ptr::null_mut()),
             handler: AtomicPtr::new(ptr::null_mut()),
             host: ptr::null_mut(),
@@ -62,6 +67,28 @@ impl CtrlInner {
             &self.shared
         } else {
             unsafe { &*p }
+        }
+    }
+
+    /// Copy the live processor block into the local mirror. The peer pointer
+    /// is safe to dereference because every adopted block is kept alive in
+    /// `retired_peer_holds` until the controller is destroyed.
+    fn sync_mirror_from_peer(&self) {
+        let p = self.peer_shared.load(Ordering::Acquire);
+        if p.is_null() {
+            return;
+        }
+        unsafe {
+            let peer = &*p;
+            let mut snap = Params::new();
+            peer.snapshot(&mut snap);
+            self.shared.store_all(&snap);
+            self.shared
+                .program
+                .store(peer.program.load(Ordering::Relaxed), Ordering::Relaxed);
+            self.shared
+                .tempo
+                .store(peer.tempo.load(Ordering::Relaxed), Ordering::Relaxed);
         }
     }
 
@@ -230,6 +257,24 @@ unsafe extern "system" fn e_terminate(_this: *mut c_void) -> TResult {
     K_RESULT_OK
 }
 
+/// Load a state blob into the live processor block and the local mirror.
+///
+/// Hosts may call `setState`/`setComponentState` before or after connecting
+/// the two halves, so both must end up with the same values, program index and
+/// tempo. The stream is rewound before the mirror parse because the first
+/// parse consumes it.
+unsafe fn load_state_into_both(inner: &CtrlInner, stream_ptr: *mut c_void) -> bool {
+    let peer = inner.peer_shared.load(Ordering::Acquire);
+    if peer.is_null() {
+        return shared::load_state(&inner.shared, stream_ptr);
+    }
+    if !shared::load_state(&*peer, stream_ptr) {
+        return false;
+    }
+    inner.sync_mirror_from_peer();
+    true
+}
+
 unsafe extern "system" fn e_set_component_state(
     this: *mut c_void,
     stream: *mut c_void,
@@ -238,17 +283,11 @@ unsafe extern "system" fn e_set_component_state(
     if stream.is_null() {
         return K_RESULT_INVALID_ARGUMENT;
     }
-    if !shared::load_state(&inner.shared, stream) {
-        return K_RESULT_FALSE;
+    if load_state_into_both(inner, stream) {
+        K_RESULT_OK
+    } else {
+        K_RESULT_FALSE
     }
-    // Mirror into the live processor block if connected.
-    let p = inner.peer_shared.load(Ordering::Acquire);
-    if !p.is_null() {
-        let mut snap = Params::new();
-        inner.shared.snapshot(&mut snap);
-        unsafe { (*p).store_all(&snap) };
-    }
-    K_RESULT_OK
 }
 
 unsafe extern "system" fn e_set_state(this: *mut c_void, stream: *mut c_void) -> TResult {
@@ -256,7 +295,7 @@ unsafe extern "system" fn e_set_state(this: *mut c_void, stream: *mut c_void) ->
     if stream.is_null() {
         return K_RESULT_INVALID_ARGUMENT;
     }
-    if shared::load_state(&inner.shared, stream) {
+    if load_state_into_both(inner, stream) {
         K_RESULT_OK
     } else {
         K_RESULT_FALSE
@@ -268,7 +307,7 @@ unsafe extern "system" fn e_get_state(this: *mut c_void, stream: *mut c_void) ->
     if stream.is_null() {
         return K_RESULT_INVALID_ARGUMENT;
     }
-    if shared::save_state(&inner.shared, stream) {
+    if shared::save_state(inner.shared(), stream) {
         K_RESULT_OK
     } else {
         K_RESULT_FALSE
@@ -710,16 +749,18 @@ unsafe extern "system" fn ctl_connect(this: *mut c_void, other: *mut c_void) -> 
             unsafe {
                 Arc::increment_strong_count(sp as *const Shared);
                 let held = Arc::from_raw(sp as *const Shared);
-                *inner.peer_hold.lock().unwrap() = Some(held);
+                // Keep the previous block alive: a reader may still be using
+                // the raw pointer it loaded just before we replace it.
+                if let Some(old) = inner.peer_hold.lock().unwrap().replace(held) {
+                    inner.retired_peer_holds.lock().unwrap().push(old);
+                }
             }
             inner
                 .peer_shared
                 .store(sp as *mut Shared, Ordering::Release);
             // Adopt the processor's current values into our mirror so the UI
             // shows the truth even before the host sends a state.
-            let mut snap = Params::new();
-            unsafe { (*(sp as *const Shared)).snapshot(&mut snap) };
-            inner.shared.store_all(&snap);
+            inner.sync_mirror_from_peer();
         }
         ((*pvt).base.release)(prov);
     }
@@ -729,8 +770,14 @@ unsafe extern "system" fn ctl_connect(this: *mut c_void, other: *mut c_void) -> 
 unsafe extern "system" fn ctl_disconnect(this: *mut c_void, _other: *mut c_void) -> TResult {
     let inner = inner_of(this);
     inner.peer.store(ptr::null_mut(), Ordering::Release);
+    // Take a last snapshot so edits continue from the sound the host heard.
+    inner.sync_mirror_from_peer();
     inner.peer_shared.store(ptr::null_mut(), Ordering::Release);
-    *inner.peer_hold.lock().unwrap() = None;
+    // Do not free the adopted block: a concurrent reader may have loaded the
+    // old pointer. Keeping it costs one small block per connection.
+    if let Some(old) = inner.peer_hold.lock().unwrap().take() {
+        inner.retired_peer_holds.lock().unwrap().push(old);
+    }
     K_RESULT_OK
 }
 
@@ -1068,6 +1115,44 @@ mod tests {
             // Also through the real vtable slot, where a host would call it.
             let vt = *(c as *mut *const EditControllerVtbl);
             assert!(((*vt).create_view)(c as *mut c_void, name.as_ptr()).is_null());
+            drop(Box::from_raw(c));
+        }
+    }
+
+    #[test]
+    fn controller_state_after_connect_reaches_the_processor() {
+        let shared = Arc::new(Shared::new());
+        let p = Processor::new(shared.clone());
+        let c = Controller::new(shared.clone());
+        unsafe {
+            assert_eq!(ctl_connect(c as *mut c_void, p as *mut c_void), K_RESULT_OK);
+
+            let src = Shared::new();
+            src.set(params::OUT_GAIN, -9.0);
+            src.set(params::AMP_A_MODEL, 7.0);
+            src.program.store(4, Ordering::Relaxed);
+            let mut s = MemoryStream::new();
+            assert!(crate::shared::save_state(&src, s.as_ptr()));
+            assert!(stream::seek(s.as_ptr(), 0, stream::K_SEEK_SET));
+            assert_eq!(e_set_state(c as *mut c_void, s.as_ptr()), K_RESULT_OK);
+            assert!((shared.get(params::OUT_GAIN) + 9.0).abs() < 1e-5);
+            assert_eq!(shared.get(params::AMP_A_MODEL), 7.0);
+            assert_eq!(shared.program.load(Ordering::Relaxed), 4);
+
+            // getState must save the live processor block, not a stale mirror.
+            shared.set(params::OUT_GAIN, -3.0);
+            let mut out = MemoryStream::new();
+            assert_eq!(e_get_state(c as *mut c_void, out.as_ptr()), K_RESULT_OK);
+            let back = Shared::new();
+            assert!(stream::seek(out.as_ptr(), 0, stream::K_SEEK_SET));
+            assert!(crate::shared::load_state(&back, out.as_ptr()));
+            assert!((back.get(params::OUT_GAIN) + 3.0).abs() < 1e-5);
+
+            assert_eq!(ctl_disconnect(c as *mut c_void, p as *mut c_void), K_RESULT_OK);
+            // Reads after disconnect must stay safe and reflect the last sound.
+            let v = e_get_param_normalized(c as *mut c_void, params::OUT_GAIN);
+            assert!(v.is_finite());
+            drop(Box::from_raw(p));
             drop(Box::from_raw(c));
         }
     }

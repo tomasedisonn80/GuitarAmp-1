@@ -184,6 +184,16 @@ impl Engine {
         self.max_block = ctx.max_block.clamp(1, MAX_BLOCK_SIZE);
         let hi = self.max_block * 8 + 16;
 
+        // The oversamplers hold their own scratch buffers and cap at the block
+        // size they were built for. Rebuild them for the host's real block;
+        // otherwise every block above 512 samples would be truncated.
+        self.os_up_l = Oversampler::new(self.max_block);
+        self.os_up_r = Oversampler::new(self.max_block);
+        self.os_dn_a_l = Oversampler::new(self.max_block);
+        self.os_dn_a_r = Oversampler::new(self.max_block);
+        self.os_dn_b_l = Oversampler::new(self.max_block);
+        self.os_dn_b_r = Oversampler::new(self.max_block);
+
         self.hi_in_l.resize(hi, 0.0);
         self.hi_in_r.resize(hi, 0.0);
         self.hi_a_l.resize(hi, 0.0);

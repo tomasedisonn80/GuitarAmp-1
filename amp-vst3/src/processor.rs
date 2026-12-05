@@ -1149,6 +1149,72 @@ mod tests {
     }
 
     #[test]
+    fn full_blocks_above_512_are_processed() {
+        // DAWs often run 1024 or 2048-sample buffers. Every sample in the
+        // block must reach the engine; fixed 512-sample scratch buffers used
+        // to truncate the tail of each block to silence.
+        let p = Processor::new(Arc::new(Shared::new()));
+        unsafe {
+            let this = p as *mut c_void;
+            let n = 2048usize;
+            let mut setup = ProcessSetup {
+                process_mode: K_REALTIME,
+                symbolic_sample_size: K_SAMPLE_32,
+                max_samples_per_block: n as i32,
+                sample_rate: 48_000.0,
+            };
+            assert_eq!(a_setup_processing(this, &mut setup), K_RESULT_OK);
+            assert_eq!(a_set_processing(this, 1), K_RESULT_OK);
+
+            let mut inl = vec![0.0f32; n];
+            let mut inr = vec![0.0f32; n];
+            let mut outl = vec![0.0f32; n];
+            let mut outr = vec![0.0f32; n];
+            let mut in_ptrs = [inl.as_mut_ptr(), inr.as_mut_ptr()];
+            let mut out_ptrs = [outl.as_mut_ptr(), outr.as_mut_ptr()];
+            let mut in_bus = AudioBusBuffers {
+                num_channels: 2,
+                silence_flags: 0,
+                channel_buffers32: in_ptrs.as_mut_ptr(),
+            };
+            let mut out_bus = AudioBusBuffers {
+                num_channels: 2,
+                silence_flags: 0,
+                channel_buffers32: out_ptrs.as_mut_ptr(),
+            };
+            let mut data = ProcessData {
+                process_mode: K_REALTIME,
+                symbolic_sample_size: K_SAMPLE_32,
+                num_samples: n as i32,
+                num_inputs: 1,
+                num_outputs: 1,
+                inputs: &mut in_bus,
+                outputs: &mut out_bus,
+                input_parameter_changes: ptr::null_mut(),
+                output_parameter_changes: ptr::null_mut(),
+                input_events: ptr::null_mut(),
+                output_events: ptr::null_mut(),
+                process_context: ptr::null_mut(),
+            };
+            for block in 0..6 {
+                for i in 0..n {
+                    let t = (block * n + i) as f32 / 48_000.0;
+                    inl[i] = 0.25 * (t * 2.0 * core::f32::consts::PI * 196.0).sin();
+                    inr[i] = inl[i];
+                    outl[i] = 0.0;
+                    outr[i] = 0.0;
+                }
+                assert_eq!(a_process(this, &mut data), K_RESULT_OK);
+            }
+            assert!(outl.iter().all(|v| v.is_finite()));
+            let tail = &outl[n / 2..];
+            let rms = (tail.iter().map(|v| v * v).sum::<f32>() / tail.len() as f32).sqrt();
+            assert!(rms > 0.001, "second half of a 2048 block is silent: rms {rms}");
+            drop(Box::from_raw(p));
+        }
+    }
+
+    #[test]
     fn silent_input_flags_are_honoured() {
         let shared = Arc::new(Shared::new());
         let p = Processor::new(shared);

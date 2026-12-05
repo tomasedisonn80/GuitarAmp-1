@@ -254,8 +254,14 @@ and the host echoes them back as automation.
   coefficients once per block.
 - Tempo changes from `ProcessContext` are forwarded to the delay and
   modulation sync code.
-- Latency is reported through `getLatencySamples` and updated through
-  `IAudioPresentationLatency` when oversampling changes.
+- Latency is reported through `getLatencySamples`. When the user changes
+  oversampling, the controller asks the host to restart with
+  `kLatencyChanged`; a host that automates the oversampling parameter should
+  re-query `getLatencySamples`. `IAudioPresentationLatency` is accepted but
+  carries no audio-path delay (the value is informational).
+- The engine rebuilds its oversampling scratch buffers in `prepare`, so host
+  blocks up to 4096 samples are processed in full; the regression test compares
+  1, 512, 1024 and 2048-sample renders.
 - The tail is reported as infinite, because delay and reverb feedback can ring
   after the input stops.
 - `getState`/`setState` stream a versioned chunk (magic `AFST`, version 2)

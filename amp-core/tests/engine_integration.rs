@@ -215,6 +215,25 @@ fn block_size_does_not_change_the_sound() {
     println!(
         "block 1 vs 512: limiter off {ratio_off:.3}x, limiter on {ratio_db:+.2} dB"
     );
+
+    // DAWs commonly use 1024 or 2048-sample buffers. Every one of those
+    // samples must be processed; a fixed internal scratch size used to
+    // truncate the block after the first 512 samples.
+    for bs in [1024usize, 2048] {
+        let many_off = render_with(preset, sr, bs, &l, &r, &limiter_off);
+        let ratio_off = one_off.rms / many_off.rms.max(1e-9);
+        assert!(
+            (0.96..1.04).contains(&ratio_off),
+            "block {bs} changed the unlimited engine: ratio {ratio_off:.3}"
+        );
+        let many = render(preset, sr, bs, &l, &r);
+        let ratio_db = 20.0 * (one.rms / many.rms.max(1e-9)).max(1e-9).log10();
+        assert!(
+            ratio_db.abs() < 6.0,
+            "block {bs} changed the limited engine by {ratio_db:+.2} dB"
+        );
+        println!("block 1 vs {bs}: limiter off {ratio_off:.3}x, limiter on {ratio_db:+.2} dB");
+    }
 }
 
 #[test]
