@@ -36,6 +36,7 @@ pub static BANK: &[Preset] = &[
             ("EQ Mid Gain", n(-2.0)),
             ("EQ Mid Freq", n(650.0)),
             ("Output Level", n(-2.1)),
+            ("Cab A Level", n(-13.5)),
         ]
     ),
     preset!(
@@ -63,6 +64,7 @@ pub static BANK: &[Preset] = &[
             ("Gate", n(1.0)),
             ("Gate Threshold", n(-56.0)),
             ("Output Level", n(-2.1)),
+            ("Cab A Level", n(-5.8)),
         ]
     ),
     preset!(
@@ -86,7 +88,7 @@ pub static BANK: &[Preset] = &[
             ("Drive A Tone", n(7.0)),
             ("Drive A Level", n(6.0)),
             ("Cab A Model", c("4x12 G12T-75")),
-            ("Cab A Level", n(-6.0)),
+            ("Cab A Level", n(-10.7)),
             ("Cab A Mic", c("e906")),
             ("Cab A High Cut", n(9000.0)),
             ("Gate", n(1.0)),
@@ -473,7 +475,7 @@ pub static BANK: &[Preset] = &[
             ("Drive A Level", n(5.2)),
             ("Drive A Character", n(6.0)),
             ("Cab A Model", c("4x12 Creamback")),
-            ("Cab A Level", n(-12.0)),
+            ("Cab A Level", n(-15.5)),
             ("Cab A Mic", c("M160")),
             ("Cab A Room", n(25.0)),
             ("Delay", n(1.0)),
@@ -697,7 +699,7 @@ pub static BANK: &[Preset] = &[
             ("Drive A Tone", n(5.5)),
             ("Drive A Level", n(5.2)),
             ("Cab A Model", c("4x12 Greenback")),
-            ("Cab A Level", n(-12.0)),
+            ("Cab A Level", n(-15.6)),
             ("Cab A Mic", c("R121")),
             ("Cab A Room", n(22.0)),
             ("Delay", n(1.0)),
