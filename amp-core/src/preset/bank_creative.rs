@@ -185,8 +185,8 @@ pub static BANK: &[Preset] = &[
             ("Reverb Mix", n(20.0)),
             ("Cab A Model", c("1x10 Champ")),
             ("Cab A Mic", c("SM58")),
-            ("Output Level", n(-10.40)),
-            ("Cab A Level", n(-7.80)),
+            ("Output Level", n(-9.90)),
+            ("Cab A Level", n(-8.30)),
         ]
     ),
     preset!(
@@ -510,8 +510,8 @@ pub static BANK: &[Preset] = &[
             ("Cab A Mic", c("e906")),
             ("Gate", n(1.0)),
             ("Gate Threshold", n(-48.0)),
-            ("Output Level", n(-12.40)),
-            ("Cab A Level", n(-6.10)),
+            ("Output Level", n(-11.10)),
+            ("Cab A Level", n(-8.10)),
         ]
     ),
     preset!(

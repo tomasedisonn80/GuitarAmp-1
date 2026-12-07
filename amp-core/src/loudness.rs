@@ -389,6 +389,36 @@ mod tests {
     }
 
     #[test]
+    fn true_peak_catches_fs4_inter_sample_overshoot() {
+        // At fs/4 with a 45-degree phase, every sample lands at 1/sqrt(2) of
+        // the peak, so a sample-peak meter reads -3 dB low while the waveform
+        // itself reaches full amplitude between samples.
+        let sr = 48_000.0f32;
+        let n = (sr as usize) / 2;
+        let amp = 0.8f32;
+        let mut l = Vec::with_capacity(n);
+        let mut r = Vec::with_capacity(n);
+        for i in 0..n {
+            let v = amp * (TAU * (sr / 4.0) * i as f32 / sr + TAU / 8.0).sin();
+            l.push(v);
+            r.push(v);
+        }
+        let m = measure(&l, &r, sr);
+        assert!(
+            (m.sample_peak - amp / 2f32.sqrt()).abs() < 0.01,
+            "sample peak {} should be {:.3}",
+            m.sample_peak,
+            amp / 2f32.sqrt()
+        );
+        assert!(
+            m.true_peak > 0.75 && m.true_peak > m.sample_peak * 1.3,
+            "true peak {} did not catch the inter-sample peak (sample {})",
+            m.true_peak,
+            m.sample_peak
+        );
+    }
+
+    #[test]
     fn silence_is_negative_infinity() {
         let zeros = vec![0.0f32; 48_000];
         let m = measure(&zeros, &zeros, 48_000.0);

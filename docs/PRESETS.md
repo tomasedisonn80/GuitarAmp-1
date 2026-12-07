@@ -26,7 +26,8 @@ so `ampforge check` and the quality suite measure the same performance.
 - **Target:** −14.0 LUFS integrated.
 - **Standard window:** −15.5 … −12.5 LUFS (143 presets).
 - **Peak ceiling:** 0.70 sample peak, with limiter gain reduction no deeper
-  than −4.5 dB (the bank's current worst measurement is −4.2 dB).
+  than the −4 dB guideline (0.05 dB measurement tolerance; the bank's current
+  worst measurement is −4.0 dB).
 - **Relative character:** clean and ambient sounds sit toward the lower edge of
   the window; crunch, rock, metal and lead sounds sit toward the upper edge, so
   a high-gain patch still reads forward without flattening the bank.
@@ -54,7 +55,7 @@ allow-list.
 `ampforge check` prints each preset's LKFS, true peak, sample peak, RMS, crest
 factor and limiter reduction, then the library spread and the exception count.
 It exits non-zero when a preset leaves its declared range, exceeds the peak
-ceiling or leans harder than −4.5 dB on the limiter.
+ceiling or leans harder than the −4 dB limiter guideline.
 
 ## Categories
 

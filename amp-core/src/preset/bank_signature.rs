@@ -3,7 +3,8 @@
 //! Funk, country and lead each had only a handful of factory sounds. These
 //! presets use the same gain-staging rules as the rest of the library: one
 //! specific amp/cab/mic, only the effects the part needs, and a calibrated
-//! output trim so the peak lands at 0.70.
+//! output trim so the integrated loudness lands in the standard window while
+//! the sample peak stays at or below 0.70.
 
 use super::{c, n, Preset};
 

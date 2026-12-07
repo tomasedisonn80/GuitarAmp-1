@@ -555,9 +555,9 @@ fn cmd_check(args: &[String]) -> Result<(), String> {
                 p.name, loud.integrated_lufs, min_lufs, max_lufs
             ));
         }
-        if gr < -4.5 {
+                if gr < -4.05 {
             failures.push(format!(
-                "{}: limiter gain reduction {gr:.1} dB beyond -4.5 dB",
+                "{}: limiter gain reduction {gr:.1} dB beyond -4.0 dB",
                 p.name
             ));
         }
@@ -569,23 +569,30 @@ fn cmd_check(args: &[String]) -> Result<(), String> {
         }
         if !finite {
             failures.push(format!("{}: non-finite output", p.name));
-        } else if peak > 0.702 {
-            failures.push(format!("{}: peak {peak:.3} above the 0.70 target", p.name));
+        } else if peak > 0.7005 {
+            failures.push(format!("{}: peak {peak:.3} above the 0.70 ceiling", p.name));
         } else if peak < 0.005 || rms < 0.0005 {
             failures.push(format!("{}: silent (peak {peak:.4}, rms {rms:.5})", p.name));
         } else if speed < 1.0 {
             failures.push(format!("{}: slower than realtime ({speed:.2}x)", p.name));
         }
     }
+    let standard_spread = if std_loudest.is_finite() && std_quietest.is_finite() {
+        format!(
+            "standard spread {:.1} LU ({:.1}..{:.1})",
+            std_loudest - std_quietest,
+            std_quietest,
+            std_loudest
+        )
+    } else {
+        "standard spread n/a (only exceptions selected)".to_string()
+    };
     println!(
-        "\n{} presets checked: worst peak {worst_peak:.3}, LKFS spread {:.1} LU ({:.1}..{:.1}), standard spread {:.1} LU ({:.1}..{:.1}), {exceptions} documented quiet exceptions, quietest {} (rms {rms:.4}), slowest {} ({speed:.1}x)",
+        "\n{} presets checked: worst peak {worst_peak:.3}, LKFS spread {:.1} LU ({:.1}..{:.1}), {standard_spread}, {exceptions} documented quiet exceptions, quietest {} (rms {rms:.4}), slowest {} ({speed:.1}x)",
         list.len(),
         loudest_lufs - quietest_lufs,
         quietest_lufs,
         loudest_lufs,
-        std_loudest - std_quietest,
-        std_quietest,
-        std_loudest,
         quietest.1,
         slowest.1,
         rms = quietest.0,

@@ -494,14 +494,14 @@ fn preset_loudness_is_consistent() {
             max_lufs
         );
         assert!(
-            out.peak <= 0.702,
+            out.peak <= 0.7005,
             "{} peaks at {:.3}, above the 0.70 ceiling",
             p.name,
             out.peak
         );
         assert!(
-            out.min_gr >= -4.5,
-            "{} limiter works {:.1} dB, beyond the -4.5 dB guideline",
+            out.min_gr >= -4.05,
+            "{} limiter works {:.1} dB, beyond the -4.0 dB guideline",
             p.name,
             out.min_gr
         );

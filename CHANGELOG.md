@@ -21,8 +21,9 @@ All notable changes to AmpForge are documented here. The format follows
   3.0 LU; twelve naturally dynamic acoustic/bass patches are declared quiet
   exceptions next to their preset data, with the reasons documented.
 - `ampforge check` fails on an out-of-window preset, a peak above 0.70, or
-  more than −4.5 dB of limiter gain reduction. The quality suite enforces the
-  same contract, including relative level between high-gain and clean patches.
+  more than −4 dB of limiter gain reduction (0.05 dB measurement tolerance).
+  The quality suite enforces the same contract, including relative level
+  between high-gain and clean patches.
 - Preset gain staging was corrected where pre-limiter levels were leaning on
   the limiter (Matchless Halo, Surf 1962, Static Prayer, Scratching Post and
   others); amp drive was not changed.
