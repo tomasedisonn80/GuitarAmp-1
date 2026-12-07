@@ -63,9 +63,9 @@ The table is executable: `amp-core/tests/docs_contract.rs` parses it, compares
 every name, declared range and exact reason with the preset data, and
 re-measures each exception through the shared path to catch a stale reading.
 It also checks the 143/12 standard/exception count in this document and the
-README. Bass Synth
-Lead now uses a 50% tape stage to round its filter transients and returns to
-the standard window at −15.3 LUFS, −1.1 dB limiter reduction and 0.700 peak.
+README. Bass Synth Lead now uses a 50% tape stage to round its filter
+transients and returns to the standard window at −15.3 LUFS, −1.1 dB limiter
+reduction and 0.700 peak.
 
 `ampforge check` prints each preset's LKFS, true peak, sample peak, RMS, crest
 factor and the deepest limiter reduction over the whole render, then the

@@ -96,6 +96,10 @@ fn documented_quiet_exceptions_match_preset_data() {
         "README.md must state the exception count as {}",
         exceptions.len()
     );
+    assert!(
+        docs.contains("Twelve naturally dynamic"),
+        "docs/PRESETS.md must spell the exception count as Twelve in prose"
+    );
 
     for (p, _, _, _) in &exceptions {
         assert!(
