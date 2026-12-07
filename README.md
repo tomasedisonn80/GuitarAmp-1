@@ -209,7 +209,7 @@ docs/                 architecture, preset catalogue, build guide
 cargo test --release
 ```
 
-The workspace suite currently runs **241 tests** — 187 engine unit tests, 6
+The workspace suite currently runs **242 tests** — 188 engine unit tests, 6
 engine integration tests, 9 audio-quality measurements and 39 VST3/ABI tests —
 covering DSP behaviour, the full chain at several sample rates and block sizes,
 aliasing and harmonic integrity, the preset loudness contract, parameter automation,

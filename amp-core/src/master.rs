@@ -516,6 +516,26 @@ mod tests {
             .map(|i| (l1[i] - l2[i]).abs().max((r1[i] - r2[i]).abs()))
             .fold(0.0f32, f32::max);
         assert!(err < 1e-5, "block size changed the limiter: {err}");
+        let (big_min, tiny_min) = (
+            big.limiter_min_reduction_db(),
+            tiny.limiter_min_reduction_db(),
+        );
+        assert!(
+            (big_min - tiny_min).abs() < 1e-5,
+            "block size changed the minimum reduction: {big_min} vs {tiny_min}"
+        );
+    }
+
+    #[test]
+    fn limiter_minimum_can_be_reset() {
+        let mut m = rig(-6.0, 0.0, 100.0, 100.0, true);
+        let (mut l, mut r) = hot_sine(2048, 4.0, 200.0);
+        m.process(&mut l, &mut r);
+        assert!(m.limiter_min_reduction_db() < -3.0);
+        m.reset_limiter_min();
+        assert_eq!(m.limiter_min_reduction_db(), 0.0);
+        m.reset();
+        assert_eq!(m.limiter_min_reduction_db(), 0.0);
     }
 
     #[test]
