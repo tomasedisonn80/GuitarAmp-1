@@ -209,12 +209,13 @@ docs/                 architecture, preset catalogue, build guide
 cargo test --release
 ```
 
-The workspace suite currently runs **242 tests** — 188 engine unit tests, 6
-engine integration tests, 9 audio-quality measurements and 39 VST3/ABI tests —
-covering DSP behaviour, the full chain at several sample rates and block sizes,
-aliasing and harmonic integrity, the preset loudness contract, parameter automation,
-bus layouts, state round-trips, live controller→processor edits and a
-complete host load.
+The workspace suite currently runs **250 tests** — 188 engine unit tests, 11
+engine integration tests, 9 audio-quality measurements, 3 CLI contract tests
+and 39 VST3/ABI tests — covering DSP behaviour, the full chain at several
+sample rates and block sizes, aliasing and harmonic integrity, the shared
+preset loudness contract, executable failure diagnostics, parameter
+automation, bus layouts, state round-trips, live controller→processor edits
+and a complete host load.
 
 The additional C++ harness loads the built `.so` exactly as a host does and
 checks the ABI against the official VST3 headers. It is a development
@@ -247,8 +248,8 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design,
   hears.
 - **Level-consistent factory bank.** All 155 presets are measured with a
   BS.1770-style K-weighted loudness meter. 142 sit inside a 3 LU window around
-  a −14 LUFS target; 13 naturally dynamic acoustic, bass and synth-bass patches
-  are documented exceptions rather than accidental level mismatches.
+  a −14 LUFS target; 12 naturally dynamic acoustic and bass patches are
+  documented exceptions rather than accidental level mismatches.
 
 ## Limitations
 
@@ -259,8 +260,8 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design,
 - The build script assembles Linux, macOS and Windows bundle layouts, but only
   the Linux build is exercised in this repository's test environment.
 - Preset loudness is normalised to a −14 LUFS integrated target with a
-  ±1.5 LU window and a 0.70 sample-peak ceiling. Thirteen acoustic, bass and
-  synth-bass patches are deliberately quieter exceptions, documented in
+  ±1.5 LU window and a 0.70 sample-peak ceiling. Twelve acoustic and bass
+  patches are deliberately quieter exceptions, documented in
   [docs/PRESETS.md](docs/PRESETS.md); clean/ambient sounds sit toward the lower
   edge of the window while high-gain and lead sounds sit toward the upper edge.
 - Presets are local factory programs; there is no cloud sync or preset store.

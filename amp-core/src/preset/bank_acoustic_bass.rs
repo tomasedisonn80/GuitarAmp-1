@@ -679,13 +679,10 @@ pub static BANK: &[Preset] = &[
             ("Cab A Level", n(0.0)),
         ]
     ),
-    preset_quiet!(
+    preset!(
         "Bass Synth Lead",
         Bass,
         "Fuzz, envelope wah and chorus turn a bass into a squelching synth line.",
-        -16.8,
-        -15.6,
-        "Synth-bass filter transients need peak headroom; forcing this patch into the standard window would exceed the 0.70 ceiling.",
         [
             ("Input Mode", c("Mono L")),
             ("Wah", n(1.0)),
@@ -709,6 +706,9 @@ pub static BANK: &[Preset] = &[
             ("Cab A Model", c("1x15 Bass")),
             ("Cab A Mic", c("MD421")),
             ("Cab A Low Cut", n(35.0)),
+            ("Tape", n(1.0)),
+            ("Tape Drive", n(5.0)),
+            ("Tape Mix", n(50.0)),
             ("Modulation", n(1.0)),
             ("Mod Model", c("Chorus")),
             ("Mod Rate", n(0.5)),

@@ -134,12 +134,16 @@ programs, state round-trip and live controller→processor edits.
 cargo test --release
 ```
 
-- `amp-core`: 188 unit tests, 6 integration tests and 9 audio-quality
+- `amp-core`: 188 unit tests, 11 integration tests and 9 audio-quality
   measurements covering oscillators, filters, amplifiers, cabinets, drives,
   modulation, delays, reverbs, creative effects, EQ, dynamics, master bus,
   parameters, presets, WAV I/O, the whole chain at several sample rates and
   block sizes, aliasing, harmonic integrity, automation clicks, BS.1770
-  loudness metering and the preset loudness contract.
+  loudness metering, the shared preset render/measure owner, block-size
+  invariance and the documented exception table.
+- `amp-cli`: 3 contract tests that run the real binary and prove a non-zero
+  exit plus a diagnostic naming the measured value for out-of-window,
+  over-peak and over-limited fixtures.
 - `amp-vst3`: 39 tests covering ABI sizes and offsets, interface ids, factory
   creation, bus/arrangement queries, parameter strings, processing, state and
   a complete host load.
@@ -195,7 +199,7 @@ cargo test --release
 
 ## Release checklist
 
-1. `cargo test --release` — 241 tests pass and one model-level tuning report is intentionally ignored.
+1. `cargo test --release` — 249 tests pass and one model-level tuning report is intentionally ignored.
 2. `./scripts/build_bundle.sh` — bundle builds, exports verified.
 3. `/tmp/abi/abi_harness dist/.../AmpForge.so` — 157 checks pass.
 4. `cargo run --release -p amp-cli -- tone /tmp/check.wav --preset "Recto Modern"`

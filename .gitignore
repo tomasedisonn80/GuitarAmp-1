@@ -5,6 +5,7 @@
 *.dylib
 *.dll
 *.wav
+!docs/auditions/*.wav
 *.aiff
 *.flac
 .DS_Store

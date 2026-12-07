@@ -14,6 +14,7 @@ use std::f32::consts::TAU;
 use amp_core::chain::{Engine, PrepareCtx};
 use amp_core::params::{self as P};
 use amp_core::preset::{self, Preset};
+use amp_core::preset_metrics::{measure_preset, ContractReport};
 
 // ---------------------------------------------------------------------------
 // Signals and rendering
@@ -75,7 +76,6 @@ struct Rendered {
     peak: f32,
     rms: f32,
     finite: bool,
-    min_gr: f32,
 }
 
 impl Rendered {
@@ -124,7 +124,6 @@ fn render_with(
     let mut peak = 0.0f32;
     let mut sum_sq = 0.0f64;
     let mut finite = true;
-    let mut min_gr = 0.0f32;
     let mut pos = 0usize;
     while pos < frames {
         let n = block.min(frames - pos);
@@ -133,7 +132,6 @@ fn render_with(
             br[i] = *input.1.get(pos + i).unwrap_or(&0.0);
         }
         e.process(&mut bl[..n], &mut br[..n]);
-        min_gr = min_gr.min(e.limiter_min_reduction_db());
         for i in 0..n {
             let (a, b) = (bl[i], br[i]);
             if !a.is_finite() || !b.is_finite() {
@@ -156,7 +154,6 @@ fn render_with(
         peak,
         rms: (sum_sq / count).sqrt() as f32,
         finite,
-        min_gr,
     }
 }
 
@@ -440,28 +437,25 @@ fn parameter_sweeps_do_not_click() {
 
 #[test]
 fn preset_loudness_is_consistent() {
-    let sr = 48_000u32;
     let all = preset::presets();
-    let (input_l, input_r) = pluck(sr as usize, sr as f32, 52.0);
     let mut peaks = Vec::new();
     let mut crests = Vec::new();
     let mut standard_lkfs = Vec::new();
     let mut exceptions = Vec::new();
     let mut by_name = Vec::new();
     for p in all {
-        let out = render_with(
+        let m = measure_preset(p, &[])
+            .unwrap_or_else(|e| panic!("{} could not be measured: {e}", p.name));
+        let report = ContractReport::evaluate(p, m);
+        assert!(
+            report.is_clean(),
+            "{} failed the shared contract: {}",
             p.name,
-            sr,
-            256,
-            &(input_l.clone(), input_r.clone()),
-            &[],
-            None,
+            report.diagnostics().join("; ")
         );
-        assert!(out.finite, "{} produced non-finite output", p.name);
-        let loud = amp_core::loudness::measure(&out.l, &out.r, sr as f32);
-        peaks.push((p.name, out.peak, out.crest_db()));
-        crests.push(out.crest_db());
-        by_name.push((p.name, loud.integrated_lufs));
+        peaks.push((p.name, m.sample_peak, m.crest_db()));
+        crests.push(m.crest_db());
+        by_name.push((p.name, m.integrated_lufs));
         if let preset::LoudnessClass::Quiet {
             min_lufs,
             max_lufs,
@@ -480,33 +474,12 @@ fn preset_loudness_is_consistent() {
                 "{} is a quiet exception without a documented reason",
                 p.name
             );
-            exceptions.push((p.name, loud.integrated_lufs));
+            exceptions.push((p.name, m.integrated_lufs));
         } else {
-            standard_lkfs.push((p.name, loud.integrated_lufs));
+            standard_lkfs.push((p.name, m.integrated_lufs));
         }
-        let (min_lufs, max_lufs) = p.loudness_bounds();
         assert!(
-            (min_lufs..=max_lufs).contains(&loud.integrated_lufs),
-            "{} reads {:.1} LUFS, outside its declared {:.1}..{:.1} LUFS window",
-            p.name,
-            loud.integrated_lufs,
-            min_lufs,
-            max_lufs
-        );
-        assert!(
-            out.peak <= 0.7005,
-            "{} peaks at {:.3}, above the 0.70 ceiling",
-            p.name,
-            out.peak
-        );
-        assert!(
-            out.min_gr >= -4.05,
-            "{} limiter works {:.1} dB, beyond the -4.0 dB guideline",
-            p.name,
-            out.min_gr
-        );
-        assert!(
-            out.peak > 0.02,
+            m.sample_peak > 0.02,
             "{} is effectively silent after loudness calibration",
             p.name
         );

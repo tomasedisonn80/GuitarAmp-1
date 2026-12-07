@@ -13,13 +13,27 @@ All notable changes to AmpForge are documented here. The format follows
   relative gating, and 4× oversampled true peak. Pure Rust, no new crates.
 - `ampforge loudness` measures any factory preset or PCM WAV file; `ampforge
   check` now prints per-preset LKFS and true peak plus the library spread.
+- `amp-core::preset_metrics` is the single render-and-measure implementation
+  for preset contract checks, at a documented 512-sample block size. The CLI
+  and quality suite both call it; the old command and test render loops are
+  gone.
+- Contract failures are tested at both boundaries: the shared `ContractReport`
+  rejects out-of-window, over-peak and over-limited fixtures, and the real
+  `ampforge check` binary is tested for a non-zero exit and a named value.
+- The quiet-exception table in `docs/PRESETS.md` is parsed by a test that
+  compares names, declared ranges and fresh measurements with the preset data.
+- Six audition WAVs and `docs/AUDITION.md` document clean, crunch, high-gain,
+  fuzz, ambient and lo-fi measurements and objective character snapshots.
 
 ### Changed
 
 - The 155 factory presets are loudness-calibrated to a −14 LUFS target with a
   ±1.5 LU standard window instead of a peak-only match. The standard bank spans
-  3.0 LU; thirteen naturally dynamic acoustic, bass and synth-bass patches are declared quiet
+  2.9 LU; twelve naturally dynamic acoustic and bass patches are declared quiet
   exceptions next to their preset data, with the reasons documented.
+- Bass Synth Lead now uses a 50% tape stage to round its filter transients and
+  returns to the standard window at −15.3 LUFS, 0.700 peak and −1.1 dB limiter
+  reduction.
 - `ampforge check` fails on an out-of-window preset, a peak above 0.70, or
   more than −4 dB of limiter gain reduction (0.05 dB measurement tolerance).
   The limiter reading is the deepest gain reduction across every rendered

@@ -20,8 +20,11 @@ ampforge check
 Every factory preset is measured with the same BS.1770-style meter: K-weighting,
 400 ms blocks with 100 ms hops, an absolute −70 LUFS gate and a −10 LU relative
 gate, summed across both channels, plus a 4× oversampled true-peak estimate.
-The calibration signal is the CLI's one-second Karplus–Strong pluck at 48 kHz,
-so `ampforge check` and the quality suite measure the same performance.
+The calibration signal is the one-second Karplus–Strong pluck at MIDI 52 and
+48 kHz. `ampforge check`, `ampforge loudness --preset` and the quality suite all
+call the single `amp_core::preset_metrics::measure_preset` implementation at
+the one documented contract block size, **512 samples**, so command, test and
+documentation cannot drift into different render loops.
 
 - **Target:** −14.0 LUFS integrated.
 - **Standard window:** −15.5 … −12.5 LUFS (142 presets).
@@ -32,28 +35,33 @@ so `ampforge check` and the quality suite measure the same performance.
   the window; crunch, rock, metal and lead sounds sit toward the upper edge, so
   a high-gain patch still reads forward without flattening the bank.
 
-Thirteen naturally dynamic patches are deliberate, documented exceptions. They
+Twelve naturally dynamic patches are deliberate, documented exceptions. They
 are declared in the preset data with `preset_quiet!`, so a new measurement
 cannot silently drift: the reason lives next to the preset, not in a test
 allow-list. These are reference readings on the fixed one-second, MIDI-52
 calibration pluck; another note or playing dynamic will read differently,
 which is why the window is the contract rather than one exact number.
 
-| Quiet exception | Integrated | Why |
-| --- | ---: | --- |
-| Acoustic DI | −20.3 LUFS | Pick transients need the headroom; no amp compression to hide behind |
-| Dreadnought Air | −20.2 LUFS | A close-miked dreadnought is intentionally dynamic |
-| Fingerstyle Air | −19.5 LUFS | Fingerstyle detail lives in the transients |
-| Nashville High-Strung | −19.1 LUFS | High-strung acoustic sparkle needs transient room |
-| Piezo Stage DI | −18.3 LUFS | A stage DI with natural pick dynamics |
-| Flip-Top Bass | −17.8 LUFS | Bass fundamental and transients need headroom |
-| Acoustic Ambient | −17.7 LUFS | An ambient bed is meant to sit under the guitar |
-| Upright Noir | −17.3 LUFS | Woody, dynamic upright bass with audible finger noise |
-| Bass DI Clean | −17.1 LUFS | Clean bass headroom; forcing it louder pumps the limiter |
-| Bass Foundation | −16.8 LUFS | Deep bass fundamental needs room to breathe |
-| Bass Chorus | −16.4 LUFS | Chorus bass keeps its low-end dynamics |
-| Bass Synth Lead | −16.1 LUFS | Synth-bass filter transients need peak headroom |
-| Piezo Warmth | −16.0 LUFS | Warm piezo attack needs the extra transient room |
+| Quiet exception | Declared range (LUFS) | Measured | Why |
+| --- | ---: | ---: | --- |
+| Acoustic DI | -21.1..-19.5 | -20.3 LUFS | Pick transients need the headroom; no amp compression to hide behind |
+| Dreadnought Air | -21.0..-19.4 | -20.2 LUFS | A close-miked dreadnought is intentionally dynamic |
+| Fingerstyle Air | -20.3..-18.7 | -19.5 LUFS | Fingerstyle detail lives in the transients |
+| Nashville High-Strung | -19.9..-18.3 | -19.1 LUFS | High-strung acoustic sparkle needs transient room |
+| Piezo Stage DI | -19.1..-17.5 | -18.3 LUFS | A stage DI with natural pick dynamics |
+| Flip-Top Bass | -18.6..-17.0 | -17.8 LUFS | Bass fundamental and transients need headroom |
+| Acoustic Ambient | -18.5..-16.9 | -17.7 LUFS | An ambient bed is meant to sit under the guitar |
+| Upright Noir | -18.1..-16.5 | -17.3 LUFS | Woody, dynamic upright bass with audible finger noise |
+| Bass DI Clean | -17.9..-16.3 | -17.1 LUFS | Clean bass headroom; forcing it louder pumps the limiter |
+| Bass Foundation | -17.6..-16.0 | -16.8 LUFS | Deep bass fundamental needs room to breathe |
+| Bass Chorus | -17.2..-15.6 | -16.4 LUFS | Chorus bass keeps its low-end dynamics |
+| Piezo Warmth | -16.8..-15.6 | -16.0 LUFS | Warm piezo attack needs the extra transient room |
+
+The table is executable: `amp-core/tests/docs_contract.rs` parses it, compares
+every name and declared range with `Preset::loudness_bounds`, and re-measures
+each exception through the shared path to catch a stale reading. Bass Synth
+Lead now uses a 50% tape stage to round its filter transients and returns to
+the standard window at −15.3 LUFS, −1.1 dB limiter reduction and 0.700 peak.
 
 `ampforge check` prints each preset's LKFS, true peak, sample peak, RMS, crest
 factor and the deepest limiter reduction over the whole render, then the

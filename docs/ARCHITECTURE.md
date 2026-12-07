@@ -73,6 +73,7 @@ peak. The engine never lets NaNs escape into the host.
 | `amp-core/src/eqfx.rs` | Three-band EQ, HP/LP and four wah models |
 | `amp-core/src/master.rs` | Stereo width, mono bass, look-ahead limiter, output trim |
 | `amp-core/src/loudness.rs` | BS.1770-style K-weighted integrated loudness and true peak (offline meter) |
+| `amp-core/src/preset_metrics.rs` | The single preset render/measure path, 512-sample contract block, and executable `ContractReport` used by the CLI and quality suite |
 | `amp-core/src/dsp/` | Biquads, saturation, oversampling, convolution, WAV I/O, math |
 | `amp-core/src/params.rs` | The 173-entry parameter table and conversions |
 | `amp-core/src/preset/` | Eight preset banks, 155 factory sounds |

@@ -22,8 +22,9 @@ use amp_core::dsp::wav::{self, AudioFile, WavFormat};
 use amp_core::loudness;
 use amp_core::params::{self, ParamId};
 use amp_core::preset::{self, Preset, PresetCategory};
+use amp_core::preset_metrics::{self, ContractReport};
 
-const BLOCK: usize = 512;
+const BLOCK: usize = preset_metrics::CONTRACT_BLOCK;
 
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
@@ -63,8 +64,9 @@ fn usage() {
          ampforge info <preset> [--json]          show a preset's settings\n  \
          ampforge render --preset <name> <in.wav> <out.wav> [--gain <db>] [--param <name=value>]\n  \
          ampforge tone <out.wav> [--note 82] [--seconds 4] [--preset <name>] [--param <name=value>]\n  \
-         ampforge loudness --preset <name> [--file <in.wav>] [--note 82] [--seconds 1]\n  \
-         ampforge check [--preset <name>]         render every preset and check levels\n",
+         ampforge loudness --preset <name> [--param <name=value>]  measure the reference render\n  \
+         ampforge loudness --file <in.wav>        measure an existing WAV\n  \
+         ampforge check [--preset <name>] [--param <name=value>]  render and check the contract\n",
         env!("CARGO_PKG_VERSION")
     );
 }
@@ -322,7 +324,7 @@ fn cmd_tone(args: &[String]) -> Result<(), String> {
         None => None,
     };
     let sr = 48_000u32;
-    let (l, r) = pluck(note, seconds, sr);
+    let (l, r) = preset_metrics::diagnostic_pluck(note, seconds, sr);
     let (out_l, out_r, ms) = render(preset, sr, l, r, &overrides)?;
     let mut file = AudioFile {
         sample_rate: sr,
@@ -371,8 +373,6 @@ fn json_escape(s: &str) -> String {
 fn cmd_loudness(args: &[String]) -> Result<(), String> {
     let mut preset_name: Option<String> = None;
     let mut file: Option<String> = None;
-    let mut note = 52.0f32;
-    let mut seconds = 1.0f32;
     let mut overrides = Vec::new();
     let mut i = 0;
     while i < args.len() {
@@ -383,22 +383,6 @@ fn cmd_loudness(args: &[String]) -> Result<(), String> {
             }
             "--file" | "-f" => {
                 file = Some(args.get(i + 1).ok_or("--file needs a path")?.clone());
-                i += 2;
-            }
-            "--note" | "-n" => {
-                note = args
-                    .get(i + 1)
-                    .ok_or("--note needs a MIDI number")?
-                    .parse()
-                    .map_err(|_| "--note must be a number")?;
-                i += 2;
-            }
-            "--seconds" | "-s" => {
-                seconds = args
-                    .get(i + 1)
-                    .ok_or("--seconds needs a number")?
-                    .parse()
-                    .map_err(|_| "--seconds must be a number")?;
                 i += 2;
             }
             "--param" => {
@@ -424,18 +408,17 @@ fn cmd_loudness(args: &[String]) -> Result<(), String> {
 
     let name = preset_name.ok_or("usage: ampforge loudness --preset <name> [--file <in.wav>]")?;
     let preset = preset::find(&name).ok_or_else(|| format!("no preset named '{name}'"))?;
-    let sr = 48_000u32;
-    let (l, r) = pluck(note, seconds, sr);
-    let (out_l, out_r, ms) = render(Some(preset), sr, l, r, &overrides)?;
-    let m = loudness::measure(&out_l, &out_r, sr as f32);
+    let m = preset_metrics::measure_preset(preset, &overrides)?;
     println!(
-        "{}  [{}]\n  integrated {:.1} LUFS, true peak {:.1} dBTP, sample peak {:.3}, rendered in {:.1} ms",
+        "{}  [{}]\n  integrated {:.1} LUFS, true peak {:.1} dBTP, sample peak {:.3}, crest {:.1} dB, limiter {:.1} dB, rendered in {:.1} ms",
         preset.name,
         preset.category.name(),
         m.integrated_lufs,
         m.true_peak_db,
         m.sample_peak,
-        ms
+        m.crest_db(),
+        m.limiter_min_db,
+        m.render_ms
     );
     Ok(())
 }
@@ -445,11 +428,18 @@ fn cmd_loudness(args: &[String]) -> Result<(), String> {
 /// its loudness contract, exceeds the peak ceiling, clips or is unusably quiet.
 fn cmd_check(args: &[String]) -> Result<(), String> {
     let mut only: Option<String> = None;
+    let mut overrides = Vec::new();
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
             "--preset" | "-p" => {
                 only = Some(args.get(i + 1).ok_or("--preset needs a name")?.clone());
+                i += 2;
+            }
+            "--param" => {
+                overrides.push(parse_override(
+                    args.get(i + 1).ok_or("--param needs Name=Value")?,
+                )?);
                 i += 2;
             }
             other => return Err(format!("unknown check option '{other}'")),
@@ -459,9 +449,6 @@ fn cmd_check(args: &[String]) -> Result<(), String> {
         Some(n) => vec![preset::find(n).ok_or_else(|| format!("no preset named '{n}'"))?],
         None => preset::presets().iter().collect(),
     };
-    let sr = 48_000u32;
-    let seconds = 1.0f32;
-    let (l, r) = pluck(52.0, seconds, sr);
     println!(
         "{:<26} {:<12} {:>7} {:>6} {:>7} {:>7} {:>6} {:>6} {:>8}",
         "Preset", "Category", "LKFS", "TP", "Peak", "RMS", "Crest", "GR", "Speed"
@@ -476,114 +463,51 @@ fn cmd_check(args: &[String]) -> Result<(), String> {
     let mut std_loudest = f32::NEG_INFINITY;
     let mut std_quietest = f32::INFINITY;
     let mut exceptions = 0usize;
+    let seconds = preset_metrics::CONTRACT_SECONDS as f64;
     for p in &list {
-        let mut engine = Engine::new();
-        engine.prepare(&PrepareCtx {
-            sample_rate: sr as f32,
-            max_block: BLOCK,
-        });
-        if let Err(e) = engine.apply_preset(p) {
-            failures.push(format!("{}: {e}", p.name));
-            continue;
-        }
-        let mut bl = vec![0.0f32; BLOCK];
-        let mut br = vec![0.0f32; BLOCK];
-        let start = Instant::now();
-        let mut peak = 0.0f32;
-        let mut sum_sq = 0.0f64;
-        let mut count = 0usize;
-        let mut finite = true;
-        let mut gr = 0.0f32;
-        let frames = l.len();
-        let mut out_l = Vec::with_capacity(frames);
-        let mut out_r = Vec::with_capacity(frames);
-        let mut pos = 0usize;
-        while pos < frames {
-            let n = BLOCK.min(frames - pos);
-            bl[..n].copy_from_slice(&l[pos..pos + n]);
-            br[..n].copy_from_slice(&r[pos..pos + n]);
-            engine.process(&mut bl[..n], &mut br[..n]);
-            gr = gr.min(engine.limiter_min_reduction_db());
-            out_l.extend_from_slice(&bl[..n]);
-            out_r.extend_from_slice(&br[..n]);
-            for i in 0..n {
-                let (a, b) = (bl[i], br[i]);
-                if !a.is_finite() || !b.is_finite() {
-                    finite = false;
-                    continue;
-                }
-                peak = peak.max(a.abs()).max(b.abs());
-                sum_sq += (a as f64) * (a as f64) + (b as f64) * (b as f64);
-                count += 2;
+        let m = match preset_metrics::measure_preset(p, &overrides) {
+            Ok(m) => m,
+            Err(e) => {
+                failures.push(format!("{}: {e}", p.name));
+                continue;
             }
-            pos += n;
-        }
-        let elapsed = start.elapsed().as_secs_f64().max(1e-9);
-        let rms = (sum_sq / count.max(1) as f64).sqrt() as f32;
-        let crest = 20.0 * (peak.max(1e-9) / rms.max(1e-9)).log10();
-        let speed = (frames as f64 / sr as f64) / elapsed;
-        // Match `render`/`loudness`: drop the engine latency from the head and
-        // pad the tail, so true peak is measured on the same aligned signal a
-        // host receives rather than on the oversampler's start-up ramp.
-        let latency = engine.latency() as usize;
-        if latency > 0 && latency < out_l.len() {
-            out_l.drain(..latency);
-            out_r.drain(..latency);
-            out_l.resize(frames, 0.0);
-            out_r.resize(frames, 0.0);
-        }
-        let loud = loudness::measure(&out_l, &out_r, sr as f32);
+        };
+        let report = ContractReport::evaluate(p, m);
+        failures.extend(report.diagnostics());
+        let speed = if m.render_ms > 0.0 {
+            seconds / (m.render_ms / 1000.0)
+        } else {
+            f64::INFINITY
+        };
+        let crest = m.crest_db();
         println!(
             "{:<26} {:<12} {:>6.1}L {:>5.1}dB {:>7.3} {:>7.4} {:>5.1}dB {:>5.1}dB {:>7.1}x",
             p.name,
             p.category.name(),
-            loud.integrated_lufs,
-            loud.true_peak_db,
-            peak,
-            rms,
+            m.integrated_lufs,
+            m.true_peak_db,
+            m.sample_peak,
+            m.rms,
             crest.min(99.9),
-            gr,
+            m.limiter_min_db,
             speed
         );
-        worst_peak = worst_peak.max(peak);
-        loudest_lufs = loudest_lufs.max(loud.integrated_lufs);
-        if loud.integrated_lufs < quietest_lufs {
-            quietest_lufs = loud.integrated_lufs;
-        }
+        worst_peak = worst_peak.max(m.sample_peak);
+        loudest_lufs = loudest_lufs.max(m.integrated_lufs);
+        quietest_lufs = quietest_lufs.min(m.integrated_lufs);
         if p.is_loudness_exception() {
             exceptions += 1;
         } else {
-            std_loudest = std_loudest.max(loud.integrated_lufs);
-            if loud.integrated_lufs < std_quietest {
-                std_quietest = loud.integrated_lufs;
-            }
-        }
-        let (min_lufs, max_lufs) = p.loudness_bounds();
-        if loud.integrated_lufs < min_lufs || loud.integrated_lufs > max_lufs {
-            failures.push(format!(
-                "{}: {:.1} LUFS outside its declared range {:.1}..{:.1} LUFS",
-                p.name, loud.integrated_lufs, min_lufs, max_lufs
-            ));
-        }
-        if gr < -4.05 {
-            failures.push(format!(
-                "{}: limiter gain reduction {gr:.1} dB beyond -4.0 dB",
-                p.name
-            ));
+            std_loudest = std_loudest.max(m.integrated_lufs);
+            std_quietest = std_quietest.min(m.integrated_lufs);
         }
         if speed < slowest.0 {
             slowest = (speed, p.name);
         }
-        if rms < quietest.0 {
-            quietest = (rms, p.name);
+        if m.rms < quietest.0 {
+            quietest = (m.rms, p.name);
         }
-        if !finite {
-            failures.push(format!("{}: non-finite output", p.name));
-        } else if peak > 0.7005 {
-            failures.push(format!("{}: peak {peak:.3} above the 0.70 ceiling", p.name));
-        } else if peak < 0.005 || rms < 0.0005 {
-            failures.push(format!("{}: silent (peak {peak:.4}, rms {rms:.5})", p.name));
-        } else if speed < 1.0 {
+        if speed < 1.0 {
             failures.push(format!("{}: slower than realtime ({speed:.2}x)", p.name));
         }
     }
@@ -721,31 +645,3 @@ fn report(f: &AudioFile, ms: f64) {
     );
 }
 
-/// A Karplus-Strong plucked string — a quick guitar-ish test signal.
-fn pluck(midi_note: f32, seconds: f32, sr: u32) -> (Vec<f32>, Vec<f32>) {
-    let freq = 440.0 * 2f32.powf((midi_note - 69.0) / 12.0);
-    let n = (seconds * sr as f32) as usize;
-    let period = (sr as f32 / freq).round().max(2.0) as usize;
-    let mut buf = vec![0.0f32; period];
-    let mut seed = 0x1234_5678u32;
-    for v in buf.iter_mut() {
-        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-        *v = (seed >> 8) as f32 / (1 << 24) as f32 * 2.0 - 1.0;
-    }
-    let mut out = Vec::with_capacity(n);
-    let mut idx = 0usize;
-    let mut prev = 0.0f32;
-    let damp = 0.996f32;
-    for i in 0..n {
-        let v = buf[idx];
-        let mixed = 0.5 * (v + prev) * damp;
-        prev = v;
-        buf[idx] = mixed;
-        idx = (idx + 1) % period;
-        // Soft attack envelope and a gentle body resonance.
-        let env = if i < 64 { i as f32 / 64.0 } else { 1.0 };
-        let body = (i as f32 * 0.0009).sin() * 0.03;
-        out.push((v + body) * env * 0.7);
-    }
-    (out.clone(), out)
-}

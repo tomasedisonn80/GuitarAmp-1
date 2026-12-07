@@ -33,6 +33,7 @@ pub mod master;
 pub mod modfx;
 pub mod params;
 pub mod preset;
+pub mod preset_metrics;
 pub mod reverb;
 pub mod timefx;
 
