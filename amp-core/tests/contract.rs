@@ -1,9 +1,10 @@
 //! Shared-contract regressions: one render/measure path, executable failure
-//! diagnostics, and a limiter minimum that does not depend on host block size.
+//! diagnostics, and a finite-meter guard. The block-size equality regression
+//! lives in the private unit module beside the shared path.
 
 use amp_core::params::{CAB_A_LEVEL, OUT_GAIN, OUT_LIMITER};
 use amp_core::preset::{self, Preset};
-use amp_core::preset_metrics::{measure_preset, ContractReport};
+use amp_core::preset_metrics::{measure_preset, ContractReport, PresetMetrics};
 
 fn preset(name: &str) -> &'static Preset {
     preset::find(name).unwrap_or_else(|| panic!("missing preset {name}"))
@@ -61,6 +62,32 @@ fn shared_contract_rejects_out_of_window_over_peak_and_over_limited_fixtures() {
             .any(|d| d.contains("limiter gain reduction") && d.contains("beyond the -4.0")),
         "over-limited fixture did not name its value: {:?}",
         limited_report.diagnostics()
+    );
+}
+
+#[test]
+fn non_finite_metrics_are_rejected() {
+    let p = preset("Twin Clean");
+    let report = ContractReport::evaluate(
+        p,
+        PresetMetrics {
+            sample_peak: f32::NAN,
+            rms: 0.1,
+            integrated_lufs: -14.0,
+            true_peak_db: -6.0,
+            limiter_min_db: -1.0,
+            finite: true,
+            render_ms: 0.0,
+        },
+    );
+    assert!(!report.is_clean());
+    assert!(
+        report
+            .diagnostics()
+            .iter()
+            .any(|d| d.contains("non-finite sample peak measurement")),
+        "NaN sample peak was not diagnosed: {:?}",
+        report.diagnostics()
     );
 }
 

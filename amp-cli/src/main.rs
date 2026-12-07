@@ -580,10 +580,7 @@ fn render(
     r: Vec<f32>,
     overrides: &[(ParamId, f32)],
 ) -> Result<(Vec<f32>, Vec<f32>, f64), String> {
-    let frames = l.len().max(r.len());
-    let mut rendered =
-        preset_metrics::render_preset(preset, &l, &r, sr, BLOCK, overrides, None)?;
-    rendered.align(frames);
+    let rendered = preset_metrics::render_preset(preset, &l, &r, sr, BLOCK, overrides, None)?;
     Ok((rendered.l, rendered.r, rendered.render_ms))
 }
 

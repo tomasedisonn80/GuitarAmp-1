@@ -24,7 +24,9 @@ The calibration signal is the one-second Karplus–Strong pluck at MIDI 52 and
 48 kHz. `ampforge check`, `ampforge loudness --preset` and the quality suite all
 call the single `amp_core::preset_metrics::measure_preset` implementation at
 the one documented contract block size, **512 samples**, so command, test and
-documentation cannot drift into different render loops.
+documentation cannot drift into different render loops. (`ampforge loudness
+--file` measures an arbitrary WAV directly with the same BS.1770 meter; it is
+not a preset render.)
 
 - **Target:** −14.0 LUFS integrated.
 - **Standard window:** −15.5 … −12.5 LUFS (143 presets).

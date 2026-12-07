@@ -91,6 +91,11 @@ fn documented_quiet_exceptions_match_preset_data() {
         readme.contains(&format!("{standard} sit inside")),
         "README.md must state the standard-window count as {standard}"
     );
+    assert!(
+        readme.contains(&format!("{} naturally dynamic", exceptions.len())),
+        "README.md must state the exception count as {}",
+        exceptions.len()
+    );
 
     for (p, _, _, _) in &exceptions {
         assert!(

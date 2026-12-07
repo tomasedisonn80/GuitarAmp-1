@@ -59,35 +59,17 @@ impl PresetMetrics {
     }
 }
 
-/// Raw output of the shared engine render, before latency alignment.
+/// Latency-aligned output of the shared engine render.
 #[derive(Clone, Debug)]
 pub struct RenderedPreset {
-    /// Left channel, including the reported engine latency.
+    /// Left channel, already aligned to the input length.
     pub l: Vec<f32>,
-    /// Right channel, including the reported engine latency.
+    /// Right channel, already aligned to the input length.
     pub r: Vec<f32>,
     /// Deepest per-sample limiter gain reduction over the render.
     pub limiter_min_db: f32,
     /// Wall-clock render time.
     pub render_ms: f64,
-    /// Engine latency in samples; call [`RenderedPreset::align`] once.
-    pub latency: usize,
-}
-
-impl RenderedPreset {
-    /// Drop the reported latency from the head and pad the tail so the output
-    /// lines up sample-accurately with the input. This is the one alignment
-    /// rule used by the CLI, the audition renders and the contract meter.
-    pub fn align(&mut self, frames: usize) {
-        let latency = self.latency.min(self.l.len());
-        if latency > 0 {
-            self.l.drain(..latency);
-            self.r.drain(..latency.min(self.r.len()));
-            self.l.resize(frames, 0.0);
-            self.r.resize(frames, 0.0);
-        }
-        self.latency = 0;
-    }
 }
 
 /// A contract failure with the measured value and the limit it broke.
@@ -125,6 +107,11 @@ pub enum ContractViolation {
     },
     /// A non-finite sample escaped the engine.
     NonFinite,
+    /// The meter itself produced a non-finite contract metric.
+    NonFiniteMetric {
+        /// Which metric was invalid.
+        metric: &'static str,
+    },
 }
 
 impl std::fmt::Display for ContractViolation {
@@ -146,6 +133,9 @@ impl std::fmt::Display for ContractViolation {
                 "silent output (peak {peak:.4}, rms {rms:.5})"
             ),
             ContractViolation::NonFinite => write!(f, "non-finite output"),
+            ContractViolation::NonFiniteMetric { metric } => {
+                write!(f, "non-finite {metric} measurement")
+            }
         }
     }
 }
@@ -171,6 +161,17 @@ impl ContractReport {
         let mut violations = Vec::new();
         if !metrics.finite {
             violations.push(ContractViolation::NonFinite);
+        }
+        for (metric, value) in [
+            ("integrated loudness", metrics.integrated_lufs),
+            ("true peak", metrics.true_peak_db),
+            ("sample peak", metrics.sample_peak),
+            ("rms", metrics.rms),
+            ("limiter reduction", metrics.limiter_min_db),
+        ] {
+            if !value.is_finite() {
+                violations.push(ContractViolation::NonFiniteMetric { metric });
+            }
         }
         if metrics.integrated_lufs < bounds.0 || metrics.integrated_lufs > bounds.1 {
             violations.push(ContractViolation::Loudness {
@@ -236,12 +237,9 @@ pub fn measure_preset(preset: &Preset, overrides: &[(ParamId, f32)]) -> Result<P
 }
 
 /// One engine render of a preset (or the default patch when `preset` is
-/// `None`) with an arbitrary input buffer.
-///
-/// This primitive owns the engine setup, block loop and limiter tracking. The
-/// CLI's file/tone renderer, the audition renders, the contract measurement
-/// and the quality harness all call it; only the alignment policy differs via
-/// [`RenderedPreset::align`].
+/// `None`) with an arbitrary input buffer. The returned buffers are already
+/// aligned to the input length. The CLI, audition renders, contract meter and
+/// quality harness all call this.
 pub fn render_preset(
     preset: Option<&Preset>,
     input_l: &[f32],
@@ -251,6 +249,34 @@ pub fn render_preset(
     overrides: &[(ParamId, f32)],
     tempo: Option<f32>,
 ) -> Result<RenderedPreset, String> {
+    render_preset_with(
+        preset,
+        input_l,
+        input_r,
+        sample_rate,
+        block,
+        overrides,
+        tempo,
+        |_, _| {},
+    )
+}
+
+/// The same single render loop with a per-block callback for automation tests.
+/// The callback runs before each block and receives the engine and the block's
+/// start frame. Output is aligned exactly like [`render_preset`].
+pub fn render_preset_with<F>(
+    preset: Option<&Preset>,
+    input_l: &[f32],
+    input_r: &[f32],
+    sample_rate: u32,
+    block: usize,
+    overrides: &[(ParamId, f32)],
+    tempo: Option<f32>,
+    mut on_block: F,
+) -> Result<RenderedPreset, String>
+where
+    F: FnMut(&mut Engine, usize),
+{
     let block = block.clamp(1, crate::MAX_BLOCK_SIZE);
     let frames = input_l.len().max(input_r.len());
     let mut engine = Engine::new();
@@ -280,6 +306,7 @@ pub fn render_preset(
     let start = Instant::now();
     let mut pos = 0usize;
     while pos < frames {
+        on_block(&mut engine, pos);
         let n = block.min(frames - pos);
         for i in 0..n {
             bl[i] = *input_l.get(pos + i).unwrap_or(&0.0);
@@ -290,12 +317,18 @@ pub fn render_preset(
         out_r.extend_from_slice(&br[..n]);
         pos += n;
     }
+    let latency = (engine.latency() as usize).min(out_l.len());
+    if latency > 0 {
+        out_l.drain(..latency);
+        out_r.drain(..latency);
+        out_l.resize(frames, 0.0);
+        out_r.resize(frames, 0.0);
+    }
     Ok(RenderedPreset {
         l: out_l,
         r: out_r,
         limiter_min_db: engine.limiter_min_reduction_db(),
         render_ms: start.elapsed().as_secs_f64() * 1000.0,
-        latency: engine.latency() as usize,
     })
 }
 
@@ -310,8 +343,7 @@ fn measure_preset_at_block(
     block: usize,
 ) -> Result<PresetMetrics, String> {
     let (input_l, input_r) = diagnostic_pluck(note, seconds, sample_rate);
-    let frames = input_l.len();
-    let mut rendered = render_preset(
+    let rendered = render_preset(
         Some(preset),
         &input_l,
         &input_r,
@@ -320,7 +352,6 @@ fn measure_preset_at_block(
         overrides,
         None,
     )?;
-    rendered.align(frames);
 
     let mut finite = true;
     let mut sample_peak = 0.0f32;

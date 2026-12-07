@@ -1,7 +1,7 @@
 //! Measurement-driven audio quality suite.
 //!
 //! These tests are deliberately numerical: they render known signals through
-//! the public [`amp_core::Engine`] API and measure aliasing, harmonic content,
+//! the shared `amp_core::preset_metrics` render primitive and measure aliasing, harmonic content,
 //! silence hygiene, automation clicks, preset loudness, stereo behaviour,
 //! tempo-synced delay timing and sample-rate consistency. Every assertion
 //! prints the measured value, so a failure is diagnosable without a debugger.
@@ -11,11 +11,10 @@
 
 use std::f32::consts::TAU;
 
-use amp_core::chain::{Engine, PrepareCtx};
 use amp_core::params::{self as P};
 use amp_core::preset::{self, Preset};
 use amp_core::preset_metrics::{
-    diagnostic_pluck_frames, measure_preset, render_preset, ContractReport,
+    diagnostic_pluck_frames, measure_preset, render_preset, render_preset_with, ContractReport,
 };
 
 // ---------------------------------------------------------------------------
@@ -78,8 +77,7 @@ fn render_with(
     overrides: &[(P::ParamId, f32)],
     bpm: Option<f32>,
 ) -> Rendered {
-    let frames = input.0.len().max(input.1.len());
-    let mut rendered = render_preset(
+    let rendered = render_preset(
         Some(preset(preset_name)),
         &input.0,
         &input.1,
@@ -89,7 +87,6 @@ fn render_with(
         bpm,
     )
     .unwrap_or_else(|err| panic!("{preset_name}: {err}"));
-    rendered.align(frames);
 
     let mut peak = 0.0f32;
     let mut sum_sq = 0.0f64;
@@ -329,51 +326,59 @@ fn parameter_sweeps_do_not_click() {
         input_l[j] *= g;
         input_r[j] *= g;
     }
-    let mut e = Engine::new();
-    e.prepare(&PrepareCtx {
-        sample_rate: sr as f32,
-        max_block: block,
-    });
-    e.apply_preset(preset("Twin Clean")).unwrap();
-    let mut p = *e.params();
-    p.set(P::REV_ON, 0.0);
-    p.set(P::DLY_ON, 1.0);
-    p.set(P::DLY_MIX, 0.0);
-    p.set(P::COMP_ON, 0.0);
-    p.set(P::OUT_GAIN, -12.0);
-    e.set_params(&p);
-
     let total = input_l.len();
+    let base = [
+        (P::REV_ON, 0.0),
+        (P::DLY_ON, 1.0),
+        (P::DLY_MIX, 0.0),
+        (P::COMP_ON, 0.0),
+        (P::OUT_GAIN, -12.0),
+    ];
+    let rendered = render_preset_with(
+        Some(preset("Twin Clean")),
+        &input_l,
+        &input_r,
+        sr,
+        block,
+        &base,
+        None,
+        |e, pos| {
+            let t = pos as f32 / total as f32;
+            let mut p = *e.params();
+            // Keep the amp on its clean channel: this test is about zipper
+            // noise on the controls, not about a clipped square's natural slew.
+            p.set(P::AMP_A_GAIN, 2.0 + 3.0 * t);
+            p.set(P::OUT_GAIN, -6.0 + 6.0 * t);
+            p.set(P::DLY_MIX, 35.0 * t);
+            p.set(P::OUT_WIDTH, 100.0 + 50.0 * t);
+            e.set_params(&p);
+        },
+    )
+    .expect("automation render");
+
+    // The shared renderer aligns away the engine latency. Start the click
+    // detector after the input fade and latency so the initial ramp is not
+    // mistaken for a parameter jump.
+    let settle = 512.min(rendered.l.len());
+    let stop = rendered.l.len().saturating_sub(settle);
     let (mut prev_l, mut prev_r) = (0.0f32, 0.0f32);
     let mut max_jump = 0.0f32;
     let mut peak = 0.0f32;
-    let mut pos = 0usize;
-    while pos < total {
-        let n = block.min(total - pos);
-        let t = pos as f32 / total as f32;
-        let mut p = *e.params();
-        // Keep the amp on its clean channel: this test is about zipper noise
-        // on the controls, not about the natural slew of a clipped square.
-        p.set(P::AMP_A_GAIN, 2.0 + 3.0 * t);
-        p.set(P::OUT_GAIN, -6.0 + 6.0 * t);
-        p.set(P::DLY_MIX, 35.0 * t);
-        p.set(P::OUT_WIDTH, 100.0 + 50.0 * t);
-        e.set_params(&p);
-        let mut bl = input_l[pos..pos + n].to_vec();
-        let mut br = input_r[pos..pos + n].to_vec();
-        e.process(&mut bl, &mut br);
-        for i in 0..n {
-            let (a, b) = (bl[i], br[i]);
-            assert!(
-                a.is_finite() && b.is_finite(),
-                "non-finite during automation"
-            );
-            peak = peak.max(a.abs()).max(b.abs());
-            max_jump = max_jump.max((a - prev_l).abs()).max((b - prev_r).abs());
-            prev_l = a;
-            prev_r = b;
-        }
-        pos += n;
+    for (&a, &b) in rendered
+        .l
+        .iter()
+        .zip(rendered.r.iter())
+        .take(stop)
+        .skip(settle)
+    {
+        assert!(
+            a.is_finite() && b.is_finite(),
+            "non-finite during automation"
+        );
+        peak = peak.max(a.abs()).max(b.abs());
+        max_jump = max_jump.max((a - prev_l).abs()).max((b - prev_r).abs());
+        prev_l = a;
+        prev_r = b;
     }
     println!("automation: max sample jump {max_jump:.4}, peak {peak:.3}");
     assert!(peak <= 1.0 + 1e-6, "peak {peak} above full scale");
