@@ -24,7 +24,7 @@ The calibration signal is the CLI's one-second Karplus–Strong pluck at 48 kHz,
 so `ampforge check` and the quality suite measure the same performance.
 
 - **Target:** −14.0 LUFS integrated.
-- **Standard window:** −15.5 … −12.5 LUFS (143 presets).
+- **Standard window:** −15.5 … −12.5 LUFS (142 presets).
 - **Peak ceiling:** 0.70 sample peak, with limiter gain reduction no deeper
   than the −4 dB guideline (0.05 dB measurement tolerance; the bank's current
   worst measurement is −4.0 dB).
@@ -32,10 +32,12 @@ so `ampforge check` and the quality suite measure the same performance.
   the window; crunch, rock, metal and lead sounds sit toward the upper edge, so
   a high-gain patch still reads forward without flattening the bank.
 
-Twelve naturally dynamic patches are deliberate, documented exceptions. They
+Thirteen naturally dynamic patches are deliberate, documented exceptions. They
 are declared in the preset data with `preset_quiet!`, so a new measurement
 cannot silently drift: the reason lives next to the preset, not in a test
-allow-list.
+allow-list. These are reference readings on the fixed one-second, MIDI-52
+calibration pluck; another note or playing dynamic will read differently,
+which is why the window is the contract rather than one exact number.
 
 | Quiet exception | Integrated | Why |
 | --- | ---: | --- |
@@ -50,10 +52,12 @@ allow-list.
 | Bass DI Clean | −17.1 LUFS | Clean bass headroom; forcing it louder pumps the limiter |
 | Bass Foundation | −16.8 LUFS | Deep bass fundamental needs room to breathe |
 | Bass Chorus | −16.4 LUFS | Chorus bass keeps its low-end dynamics |
+| Bass Synth Lead | −16.1 LUFS | Synth-bass filter transients need peak headroom |
 | Piezo Warmth | −16.0 LUFS | Warm piezo attack needs the extra transient room |
 
 `ampforge check` prints each preset's LKFS, true peak, sample peak, RMS, crest
-factor and limiter reduction, then the library spread and the exception count.
+factor and the deepest limiter reduction over the whole render, then the
+library spread and the exception count.
 It exits non-zero when a preset leaves its declared range, exceeds the peak
 ceiling or leans harder than the −4 dB limiter guideline.
 

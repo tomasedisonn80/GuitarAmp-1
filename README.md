@@ -246,9 +246,9 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design,
   `amp-core::Engine`, so an offline render is the same signal path the DAW
   hears.
 - **Level-consistent factory bank.** All 155 presets are measured with a
-  BS.1770-style K-weighted loudness meter. 143 sit inside a 3 LU window around
-  a −14 LUFS target; 12 naturally dynamic acoustic and bass patches are
-  documented exceptions rather than accidental level mismatches.
+  BS.1770-style K-weighted loudness meter. 142 sit inside a 3 LU window around
+  a −14 LUFS target; 13 naturally dynamic acoustic, bass and synth-bass patches
+  are documented exceptions rather than accidental level mismatches.
 
 ## Limitations
 
@@ -259,8 +259,8 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design,
 - The build script assembles Linux, macOS and Windows bundle layouts, but only
   the Linux build is exercised in this repository's test environment.
 - Preset loudness is normalised to a −14 LUFS integrated target with a
-  ±1.5 LU window and a 0.70 sample-peak ceiling. Twelve acoustic and bass
-  patches are deliberately quieter exceptions, documented in
+  ±1.5 LU window and a 0.70 sample-peak ceiling. Thirteen acoustic, bass and
+  synth-bass patches are deliberately quieter exceptions, documented in
   [docs/PRESETS.md](docs/PRESETS.md); clean/ambient sounds sit toward the lower
   edge of the window while high-gain and lead sounds sit toward the upper edge.
 - Presets are local factory programs; there is no cloud sync or preset store.

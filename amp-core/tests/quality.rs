@@ -133,7 +133,7 @@ fn render_with(
             br[i] = *input.1.get(pos + i).unwrap_or(&0.0);
         }
         e.process(&mut bl[..n], &mut br[..n]);
-        min_gr = min_gr.min(e.limiter_reduction_db());
+        min_gr = min_gr.min(e.limiter_min_reduction_db());
         for i in 0..n {
             let (a, b) = (bl[i], br[i]);
             if !a.is_finite() || !b.is_finite() {

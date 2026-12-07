@@ -32,7 +32,7 @@ pub static BANK: &[Preset] = &[
             ("Reverb Model", c("Spring")),
             ("Reverb Mix", n(16.0)),
             ("Output Level", n(-9.50)),
-            ("Cab A Level", n(-5.7)),
+            ("Cab A Level", n(-6.50)),
         ]
     ),
     preset!(
@@ -149,8 +149,8 @@ pub static BANK: &[Preset] = &[
             ("Reverb Size", n(45.0)),
             ("Reverb Decay", n(40.0)),
             ("Reverb Mix", n(12.0)),
-            ("Output Level", n(-10.00)),
-            ("Cab A Level", n(-3.8)),
+            ("Output Level", n(-8.80)),
+            ("Cab A Level", n(-6.10)),
         ]
     ),
     preset!(
@@ -188,7 +188,7 @@ pub static BANK: &[Preset] = &[
             ("Reverb Decay", n(42.0)),
             ("Reverb Mix", n(16.0)),
             ("Output Level", n(-9.50)),
-            ("Cab A Level", n(-4.4)),
+            ("Cab A Level", n(-5.30)),
         ]
     ),
     preset!(
@@ -218,7 +218,7 @@ pub static BANK: &[Preset] = &[
             ("Reverb Pre-Delay", n(12.0)),
             ("Reverb Mix", n(20.0)),
             ("Output Level", n(-11.30)),
-            ("Cab A Level", n(-8.9)),
+            ("Cab A Level", n(-9.30)),
         ]
     ),
     preset!(
@@ -327,8 +327,8 @@ pub static BANK: &[Preset] = &[
             ("Reverb", n(1.0)),
             ("Reverb Model", c("Plate")),
             ("Reverb Mix", n(7.0)),
-            ("Output Level", n(-11.40)),
-            ("Cab A Level", n(-1.6)),
+            ("Output Level", n(-10.40)),
+            ("Cab A Level", n(-3.70)),
         ]
     ),
     preset!(
@@ -530,8 +530,8 @@ pub static BANK: &[Preset] = &[
             ("Reverb Size", n(55.0)),
             ("Reverb Decay", n(45.0)),
             ("Reverb Mix", n(15.0)),
-            ("Output Level", n(-11.60)),
-            ("Cab A Level", n(-3.5)),
+            ("Output Level", n(-10.80)),
+            ("Cab A Level", n(-4.60)),
         ]
     ),
     preset!(
@@ -602,8 +602,8 @@ pub static BANK: &[Preset] = &[
             ("Reverb Damping", n(40.0)),
             ("Reverb Pre-Delay", n(8.0)),
             ("Reverb Mix", n(30.0)),
-            ("Output Level", n(-9.00)),
-            ("Cab A Level", n(-3.10)),
+            ("Output Level", n(-8.30)),
+            ("Cab A Level", n(-5.10)),
         ]
     ),
     preset!(
@@ -641,8 +641,8 @@ pub static BANK: &[Preset] = &[
             ("Reverb", n(1.0)),
             ("Reverb Model", c("Room")),
             ("Reverb Mix", n(13.0)),
-            ("Output Level", n(-10.90)),
-            ("Cab A Level", n(-2.9)),
+            ("Output Level", n(-10.70)),
+            ("Cab A Level", n(-4.20)),
         ]
     ),
     preset!(

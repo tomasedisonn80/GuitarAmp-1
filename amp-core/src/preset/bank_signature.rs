@@ -90,7 +90,7 @@ pub static BANK: &[Preset] = &[
             ("Cab A Mic Position", n(4.5)),
             ("Cab A Room", n(8.0)),
             ("Output Level", n(-9.40)),
-            ("Cab A Level", n(-9.50)),
+            ("Cab A Level", n(-10.80)),
         ]
     ),
     preset!(
@@ -128,8 +128,8 @@ pub static BANK: &[Preset] = &[
             ("Cab A Model", c("2x12 Greenback")),
             ("Cab A Mic", c("MD421")),
             ("Cab A Room", n(10.0)),
-            ("Output Level", n(-8.90)),
-            ("Cab A Level", n(-10.30)),
+            ("Output Level", n(-8.70)),
+            ("Cab A Level", n(-12.30)),
         ]
     ),
     preset!(
@@ -169,7 +169,7 @@ pub static BANK: &[Preset] = &[
             ("Cab A Mic", c("U87")),
             ("Cab A Room", n(20.0)),
             ("Output Level", n(-7.10)),
-            ("Cab A Level", n(-5.0)),
+            ("Cab A Level", n(-5.40)),
         ]
     ),
     preset!(
@@ -206,8 +206,8 @@ pub static BANK: &[Preset] = &[
             ("Cab A Model", c("1x12 Deluxe")),
             ("Cab A Mic", c("R121")),
             ("Cab A Room", n(12.0)),
-            ("Output Level", n(-8.90)),
-            ("Cab A Level", n(-4.5)),
+            ("Output Level", n(-8.80)),
+            ("Cab A Level", n(-6.30)),
         ]
     ),
     preset!(
@@ -244,7 +244,7 @@ pub static BANK: &[Preset] = &[
             ("Cab A Mic Position", n(5.5)),
             ("Cab A Room", n(10.0)),
             ("Output Level", n(-10.20)),
-            ("Cab A Level", n(-1.8)),
+            ("Cab A Level", n(-3.30)),
         ]
     ),
     preset!(
@@ -278,7 +278,7 @@ pub static BANK: &[Preset] = &[
             ("Cab A Mic", c("R121")),
             ("Cab A Room", n(8.0)),
             ("Output Level", n(-9.60)),
-            ("Cab A Level", n(-10.30)),
+            ("Cab A Level", n(-10.60)),
         ]
     ),
     preset!(
@@ -362,7 +362,7 @@ pub static BANK: &[Preset] = &[
             ("Cab A Mic", c("SM57")),
             ("Cab A Room", n(14.0)),
             ("Output Level", n(-10.40)),
-            ("Cab A Level", n(-12.0)),
+            ("Cab A Level", n(-12.60)),
         ]
     ),
     preset!(
@@ -402,7 +402,7 @@ pub static BANK: &[Preset] = &[
             ("Cab A Mic", c("R121")),
             ("Cab A Room", n(22.0)),
             ("Output Level", n(-13.10)),
-            ("Cab A Level", n(-10.0)),
+            ("Cab A Level", n(-11.80)),
         ]
     ),
     preset!(

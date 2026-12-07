@@ -159,7 +159,7 @@ pub static BANK: &[Preset] = &[
             ("Drive A Tone", n(6.8)),
             ("Drive A Level", n(5.6)),
             ("Cab A Model", c("4x12 Vintage 30")),
-            ("Cab A Level", n(-16.0)),
+            ("Cab A Level", n(-16.40)),
             ("Cab A Mic", c("SM57")),
             ("Cab A Mic Position", n(5.5)),
             ("Gate", n(1.0)),

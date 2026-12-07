@@ -402,6 +402,16 @@ impl Engine {
         self.master.limiter_reduction_db()
     }
 
+    /// Deepest limiter gain reduction since the last reset, in dB (<= 0).
+    pub fn limiter_min_reduction_db(&self) -> f32 {
+        self.master.limiter_min_reduction_db()
+    }
+
+    /// Start a new limiter-minimum observation window.
+    pub fn reset_limiter_min(&mut self) {
+        self.master.reset_limiter_min();
+    }
+
     /// Process one stereo block in place.
     pub fn process(&mut self, l: &mut [f32], r: &mut [f32]) {
         let n = l.len().min(r.len()).min(self.max_block);

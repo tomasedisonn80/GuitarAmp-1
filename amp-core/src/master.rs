@@ -34,6 +34,8 @@ pub struct Master {
     side_lp: Biquad,
     /// Current limiter gain (1.0 = no reduction).
     limiter_gain: f32,
+    /// Deepest limiter gain reached since the last reset (1.0 = never reduced).
+    limiter_min: f32,
     rel_coef: f32,
     dc_x1: [f32; 2],
     dc_y1: [f32; 2],
@@ -63,6 +65,7 @@ impl Master {
             mono_bass: 120.0,
             side_lp: Biquad::new(),
             limiter_gain: 1.0,
+            limiter_min: 1.0,
             rel_coef: 0.9999,
             dc_x1: [0.0; 2],
             dc_y1: [0.0; 2],
@@ -92,6 +95,7 @@ impl Master {
         self.side_lp.reset();
         self.gain_now = self.gain;
         self.limiter_gain = 1.0;
+        self.limiter_min = 1.0;
         self.width_now = self.width;
         self.dc_x1 = [0.0; 2];
         self.dc_y1 = [0.0; 2];
@@ -210,6 +214,7 @@ impl Master {
                 } else {
                     g += (target - g) * self.rel_coef;
                 }
+                self.limiter_min = self.limiter_min.min(g);
                 // Hard guarantee for the sample itself.
                 l[i] = (a * g).clamp(-ceiling, ceiling);
                 r[i] = (b * g).clamp(-ceiling, ceiling);
@@ -251,6 +256,20 @@ impl Master {
     /// Current limiter gain reduction in dB (<= 0).
     pub fn limiter_reduction_db(&self) -> f32 {
         20.0 * self.limiter_gain.max(1e-6).log10()
+    }
+
+    /// Deepest limiter gain reduction since the last reset, in dB (<= 0).
+    ///
+    /// Unlike [`Self::limiter_reduction_db`], this is not sampled at a block
+    /// boundary: it is the true minimum over every processed sample, so the
+    /// reading does not get shallower when a host uses larger buffers.
+    pub fn limiter_min_reduction_db(&self) -> f32 {
+        20.0 * self.limiter_min.max(1e-6).log10()
+    }
+
+    /// Start a new limiter-minimum observation window.
+    pub fn reset_limiter_min(&mut self) {
+        self.limiter_min = 1.0;
     }
 
     /// Current output trim in dB (post-limiter).

@@ -18,12 +18,14 @@ All notable changes to AmpForge are documented here. The format follows
 
 - The 155 factory presets are loudness-calibrated to a −14 LUFS target with a
   ±1.5 LU standard window instead of a peak-only match. The standard bank spans
-  3.0 LU; twelve naturally dynamic acoustic/bass patches are declared quiet
+  3.0 LU; thirteen naturally dynamic acoustic, bass and synth-bass patches are declared quiet
   exceptions next to their preset data, with the reasons documented.
 - `ampforge check` fails on an out-of-window preset, a peak above 0.70, or
   more than −4 dB of limiter gain reduction (0.05 dB measurement tolerance).
-  The quality suite enforces the same contract, including relative level
-  between high-gain and clean patches.
+  The limiter reading is the deepest gain reduction across every rendered
+  sample, not a block-boundary sample, so it cannot hide behind a larger host
+  buffer. The quality suite enforces the same contract, including relative
+  level between high-gain and clean patches.
 - Preset gain staging was corrected where pre-limiter levels were leaning on
   the limiter (Matchless Halo, Surf 1962, Static Prayer, Scratching Post and
   others); amp drive was not changed.

@@ -124,8 +124,8 @@ pub static BANK: &[Preset] = &[
             ("Comp Threshold", n(-20.0)),
             ("Comp Ratio", n(3.0)),
             ("Comp Mix", n(70.0)),
-            ("Output Level", n(-9.00)),
-            ("Cab A Level", n(-2.10)),
+            ("Output Level", n(-8.90)),
+            ("Cab A Level", n(-3.50)),
         ]
     ),
     preset!(
@@ -156,8 +156,8 @@ pub static BANK: &[Preset] = &[
             ("Reverb", n(1.0)),
             ("Reverb Model", c("Spring")),
             ("Reverb Mix", n(18.0)),
-            ("Output Level", n(-11.00)),
-            ("Cab A Level", n(-1.6)),
+            ("Output Level", n(-10.30)),
+            ("Cab A Level", n(-4.00)),
         ]
     ),
     preset_quiet!(
@@ -293,8 +293,8 @@ pub static BANK: &[Preset] = &[
             ("Reverb Size", n(35.0)),
             ("Reverb Decay", n(30.0)),
             ("Reverb Mix", n(20.0)),
-            ("Output Level", n(-11.90)),
-            ("Cab A Level", n(-5.1)),
+            ("Output Level", n(-11.50)),
+            ("Cab A Level", n(-5.80)),
         ]
     ),
     preset_quiet!(
@@ -412,8 +412,8 @@ pub static BANK: &[Preset] = &[
             ("Reverb Size", n(55.0)),
             ("Reverb Decay", n(50.0)),
             ("Reverb Mix", n(22.0)),
-            ("Output Level", n(-10.50)),
-            ("Cab A Level", n(-1.4)),
+            ("Output Level", n(-9.60)),
+            ("Cab A Level", n(-4.00)),
         ]
     ),
     preset!(
@@ -452,8 +452,8 @@ pub static BANK: &[Preset] = &[
             ("Reverb", n(1.0)),
             ("Reverb Model", c("Spring")),
             ("Reverb Mix", n(12.0)),
-            ("Output Level", n(-11.10)),
-            ("Cab A Level", n(-1.9)),
+            ("Output Level", n(-10.80)),
+            ("Cab A Level", n(-3.90)),
         ]
     ),
     preset_quiet!(
@@ -524,8 +524,8 @@ pub static BANK: &[Preset] = &[
             ("EQ Low Gain", n(2.0)),
             ("EQ Mid Gain", n(-2.0)),
             ("EQ Mid Freq", n(900.0)),
-            ("Output Level", n(-9.90)),
-            ("Cab A Level", n(-1.0)),
+            ("Output Level", n(-8.40)),
+            ("Cab A Level", n(-3.60)),
         ]
     ),
     preset_quiet!(
@@ -679,10 +679,13 @@ pub static BANK: &[Preset] = &[
             ("Cab A Level", n(0.0)),
         ]
     ),
-    preset!(
+    preset_quiet!(
         "Bass Synth Lead",
         Bass,
         "Fuzz, envelope wah and chorus turn a bass into a squelching synth line.",
+        -16.8,
+        -15.6,
+        "Synth-bass filter transients need peak headroom; forcing this patch into the standard window would exceed the 0.70 ceiling.",
         [
             ("Input Mode", c("Mono L")),
             ("Wah", n(1.0)),
@@ -716,8 +719,8 @@ pub static BANK: &[Preset] = &[
             ("Delay Time", n(300.0)),
             ("Delay Feedback", n(30.0)),
             ("Delay Mix", n(15.0)),
-            ("Output Level", n(-2.1)),
-            ("Cab A Level", n(-1.2)),
+            ("Output Level", n(-2.10)),
+            ("Cab A Level", n(-1.90)),
         ]
     ),
     preset!(
@@ -766,7 +769,7 @@ pub static BANK: &[Preset] = &[
             ("EQ Mid Gain", n(-2.0)),
             ("EQ Mid Freq", n(800.0)),
             ("Output Level", n(-8.20)),
-            ("Cab A Level", n(-13.4)),
+            ("Cab A Level", n(-13.80)),
             ("Cab B Level", n(-13.4)),
         ]
     ),

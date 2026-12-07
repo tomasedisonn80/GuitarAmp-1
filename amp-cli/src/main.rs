@@ -503,7 +503,7 @@ fn cmd_check(args: &[String]) -> Result<(), String> {
             bl[..n].copy_from_slice(&l[pos..pos + n]);
             br[..n].copy_from_slice(&r[pos..pos + n]);
             engine.process(&mut bl[..n], &mut br[..n]);
-            gr = gr.min(engine.limiter_reduction_db());
+            gr = gr.min(engine.limiter_min_reduction_db());
             out_l.extend_from_slice(&bl[..n]);
             out_r.extend_from_slice(&br[..n]);
             for i in 0..n {
@@ -522,6 +522,16 @@ fn cmd_check(args: &[String]) -> Result<(), String> {
         let rms = (sum_sq / count.max(1) as f64).sqrt() as f32;
         let crest = 20.0 * (peak.max(1e-9) / rms.max(1e-9)).log10();
         let speed = (frames as f64 / sr as f64) / elapsed;
+        // Match `render`/`loudness`: drop the engine latency from the head and
+        // pad the tail, so true peak is measured on the same aligned signal a
+        // host receives rather than on the oversampler's start-up ramp.
+        let latency = engine.latency() as usize;
+        if latency > 0 && latency < out_l.len() {
+            out_l.drain(..latency);
+            out_r.drain(..latency);
+            out_l.resize(frames, 0.0);
+            out_r.resize(frames, 0.0);
+        }
         let loud = loudness::measure(&out_l, &out_r, sr as f32);
         println!(
             "{:<26} {:<12} {:>6.1}L {:>5.1}dB {:>7.3} {:>7.4} {:>5.1}dB {:>5.1}dB {:>7.1}x",
@@ -555,7 +565,7 @@ fn cmd_check(args: &[String]) -> Result<(), String> {
                 p.name, loud.integrated_lufs, min_lufs, max_lufs
             ));
         }
-                if gr < -4.05 {
+        if gr < -4.05 {
             failures.push(format!(
                 "{}: limiter gain reduction {gr:.1} dB beyond -4.0 dB",
                 p.name
@@ -587,8 +597,14 @@ fn cmd_check(args: &[String]) -> Result<(), String> {
     } else {
         "standard spread n/a (only exceptions selected)".to_string()
     };
+    let preset_word = if list.len() == 1 { "preset" } else { "presets" };
+    let exception_word = if exceptions == 1 {
+        "exception"
+    } else {
+        "exceptions"
+    };
     println!(
-        "\n{} presets checked: worst peak {worst_peak:.3}, LKFS spread {:.1} LU ({:.1}..{:.1}), {standard_spread}, {exceptions} documented quiet exceptions, quietest {} (rms {rms:.4}), slowest {} ({speed:.1}x)",
+        "\n{} {preset_word} checked: worst peak {worst_peak:.3}, LKFS spread {:.1} LU ({:.1}..{:.1}), {standard_spread}, {exceptions} documented quiet {exception_word}, quietest {} (rms {rms:.4}), slowest {} ({speed:.1}x)",
         list.len(),
         loudest_lufs - quietest_lufs,
         quietest_lufs,
