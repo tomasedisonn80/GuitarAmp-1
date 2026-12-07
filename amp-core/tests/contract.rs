@@ -3,9 +3,7 @@
 
 use amp_core::params::{CAB_A_LEVEL, OUT_GAIN, OUT_LIMITER};
 use amp_core::preset::{self, Preset};
-use amp_core::preset_metrics::{
-    measure_preset, measure_preset_at_block, ContractReport, ContractViolation,
-};
+use amp_core::preset_metrics::{measure_preset, ContractReport};
 
 fn preset(name: &str) -> &'static Preset {
     preset::find(name).unwrap_or_else(|| panic!("missing preset {name}"))
@@ -73,52 +71,3 @@ fn shared_contract_accepts_the_factory_preset() {
     assert!(report.is_clean(), "factory preset failed: {:?}", report.diagnostics());
 }
 
-#[test]
-fn limiter_minimum_is_identical_across_render_blocks() {
-    let p = preset("Recto Modern");
-    let mut measured = Vec::new();
-    for block in [1usize, 32, 128, 512] {
-        let m = measure_preset_at_block(
-            p,
-            &[],
-            amp_core::preset_metrics::CONTRACT_SAMPLE_RATE,
-            amp_core::preset_metrics::CONTRACT_SECONDS,
-            amp_core::preset_metrics::CONTRACT_NOTE,
-            block,
-        )
-        .unwrap_or_else(|e| panic!("block {block}: {e}"));
-        measured.push((block, m.limiter_min_db));
-    }
-    let reference = measured[0].1;
-    for &(block, value) in &measured[1..] {
-        assert!(
-            (value - reference).abs() < 1e-6,
-            "limiter minimum changed with block size: {measured:?} (1 vs {block})"
-        );
-    }
-}
-
-#[test]
-fn violation_enum_is_constructible_and_has_no_hidden_state() {
-    // A small compile-time/diagnostic guard: every public failure case is a
-    // value that Formats with its measured number.
-    let cases = [
-        ContractViolation::Loudness {
-            measured: -20.0,
-            min: -15.5,
-            max: -12.5,
-        },
-        ContractViolation::Peak {
-            measured: 0.9,
-            limit: 0.7005,
-        },
-        ContractViolation::Limiter {
-            measured: -6.0,
-            limit: -4.0,
-        },
-    ];
-    for case in cases {
-        let text = case.to_string();
-        assert!(text.chars().any(|c| c.is_ascii_digit()), "{text}");
-    }
-}

@@ -209,7 +209,7 @@ docs/                 architecture, preset catalogue, build guide
 cargo test --release
 ```
 
-The workspace suite currently runs **250 tests** — 188 engine unit tests, 11
+The workspace suite currently runs **249 tests** — 189 engine unit tests, 9
 engine integration tests, 9 audio-quality measurements, 3 CLI contract tests
 and 39 VST3/ABI tests — covering DSP behaviour, the full chain at several
 sample rates and block sizes, aliasing and harmonic integrity, the shared
@@ -247,7 +247,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design,
   `amp-core::Engine`, so an offline render is the same signal path the DAW
   hears.
 - **Level-consistent factory bank.** All 155 presets are measured with a
-  BS.1770-style K-weighted loudness meter. 142 sit inside a 3 LU window around
+  BS.1770-style K-weighted loudness meter. 143 sit inside a 3 LU window around
   a −14 LUFS target; 12 naturally dynamic acoustic and bass patches are
   documented exceptions rather than accidental level mismatches.
 

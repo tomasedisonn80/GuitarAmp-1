@@ -682,7 +682,7 @@ pub static BANK: &[Preset] = &[
     preset!(
         "Bass Synth Lead",
         Bass,
-        "Fuzz, envelope wah and chorus turn a bass into a squelching synth line.",
+        "Fuzz, envelope wah, chorus and a touch of tape turn a bass into a squelching synth line.",
         [
             ("Input Mode", c("Mono L")),
             ("Wah", n(1.0)),

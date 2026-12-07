@@ -27,7 +27,7 @@ the one documented contract block size, **512 samples**, so command, test and
 documentation cannot drift into different render loops.
 
 - **Target:** −14.0 LUFS integrated.
-- **Standard window:** −15.5 … −12.5 LUFS (142 presets).
+- **Standard window:** −15.5 … −12.5 LUFS (143 presets).
 - **Peak ceiling:** 0.70 sample peak, with limiter gain reduction no deeper
   than the −4 dB guideline (0.05 dB measurement tolerance; the bank's current
   worst measurement is −4.0 dB).
@@ -44,22 +44,24 @@ which is why the window is the contract rather than one exact number.
 
 | Quiet exception | Declared range (LUFS) | Measured | Why |
 | --- | ---: | ---: | --- |
-| Acoustic DI | -21.1..-19.5 | -20.3 LUFS | Pick transients need the headroom; no amp compression to hide behind |
-| Dreadnought Air | -21.0..-19.4 | -20.2 LUFS | A close-miked dreadnought is intentionally dynamic |
-| Fingerstyle Air | -20.3..-18.7 | -19.5 LUFS | Fingerstyle detail lives in the transients |
-| Nashville High-Strung | -19.9..-18.3 | -19.1 LUFS | High-strung acoustic sparkle needs transient room |
-| Piezo Stage DI | -19.1..-17.5 | -18.3 LUFS | A stage DI with natural pick dynamics |
-| Flip-Top Bass | -18.6..-17.0 | -17.8 LUFS | Bass fundamental and transients need headroom |
-| Acoustic Ambient | -18.5..-16.9 | -17.7 LUFS | An ambient bed is meant to sit under the guitar |
-| Upright Noir | -18.1..-16.5 | -17.3 LUFS | Woody, dynamic upright bass with audible finger noise |
-| Bass DI Clean | -17.9..-16.3 | -17.1 LUFS | Clean bass headroom; forcing it louder pumps the limiter |
-| Bass Foundation | -17.6..-16.0 | -16.8 LUFS | Deep bass fundamental needs room to breathe |
-| Bass Chorus | -17.2..-15.6 | -16.4 LUFS | Chorus bass keeps its low-end dynamics |
-| Piezo Warmth | -16.8..-15.6 | -16.0 LUFS | Warm piezo attack needs the extra transient room |
+| Acoustic DI | -21.1..-19.5 | -20.3 LUFS | Naturally dynamic acoustic source; the pick transients need this headroom. |
+| Dreadnought Air | -21.0..-19.4 | -20.2 LUFS | A close-miked dreadnought is intentionally dynamic; limiting it into the window would flatten the strum. |
+| Fingerstyle Air | -20.3..-18.7 | -19.5 LUFS | Fingerstyle playing lives in the transients; the quieter setting is deliberate. |
+| Nashville High-Strung | -19.9..-18.3 | -19.1 LUFS | Naturally dynamic acoustic source; the pick transients need this headroom. |
+| Piezo Stage DI | -19.1..-17.5 | -18.3 LUFS | Naturally dynamic acoustic source; the pick transients need this headroom. |
+| Flip-Top Bass | -18.6..-17.0 | -17.8 LUFS | Bass fundamental and transients need headroom; forcing this into the window would audibly pump the limiter. |
+| Acoustic Ambient | -18.5..-16.9 | -17.7 LUFS | An ambient acoustic bed is meant to sit under the mix; raising it would crowd the guitar. |
+| Upright Noir | -18.1..-16.5 | -17.3 LUFS | An upright bass is intentionally woody and dynamic; the quieter setting preserves the finger noise. |
+| Bass DI Clean | -17.9..-16.3 | -17.1 LUFS | Bass fundamental and transients need headroom; forcing this into the window would audibly pump the limiter. |
+| Bass Foundation | -17.6..-16.0 | -16.8 LUFS | Bass fundamental and transients need headroom; forcing this into the window would audibly pump the limiter. |
+| Bass Chorus | -17.2..-15.6 | -16.4 LUFS | Bass fundamental and transients need headroom; forcing this into the window would audibly pump the limiter. |
+| Piezo Warmth | -16.8..-15.6 | -16.0 LUFS | Naturally dynamic acoustic source; the pick transients need this headroom. |
 
 The table is executable: `amp-core/tests/docs_contract.rs` parses it, compares
-every name and declared range with `Preset::loudness_bounds`, and re-measures
-each exception through the shared path to catch a stale reading. Bass Synth
+every name, declared range and exact reason with the preset data, and
+re-measures each exception through the shared path to catch a stale reading.
+It also checks the 143/12 standard/exception count in this document and the
+README. Bass Synth
 Lead now uses a 50% tape stage to round its filter transients and returns to
 the standard window at −15.3 LUFS, −1.1 dB limiter reduction and 0.700 peak.
 
@@ -243,7 +245,7 @@ the factory program order.
 - **Slap Compression** — Fast FET squash and a bright top for thumb-and-pop funk bass.
 - **Dub Bass** — Filtered repeats and spring splash — bass lines that dissolve into space.
 - **Upright Noir** — Dark, woody and finger-noisy — a jazz-club upright heard from the bar.
-- **Bass Synth Lead** — Fuzz, envelope wah and chorus turn a bass into a squelching synth line.
+- **Bass Synth Lead** — Fuzz, envelope wah, chorus and a touch of tape turn a bass into a squelching synth line.
 - **Bass Metal** — Parallel clean and HM-2 grit: clank and low end in equal measure.
 - **Sub Thump Bass** — Bass DI with a clean sub-octave underneath — weight without mud.
 - **Bass Bubble** — A round low-pass envelope that breathes with every note — dub, funk and soul.

@@ -15,7 +15,7 @@
 use crate::chain::{Engine, PrepareCtx};
 use crate::loudness;
 use crate::params::{ParamId, Params};
-use crate::preset::{Preset, LOUDNESS_MAX_LUFS, LOUDNESS_MIN_LUFS};
+use crate::preset::Preset;
 use std::time::Instant;
 
 /// The one block size used by the factory-preset contract and its commands.
@@ -56,6 +56,37 @@ impl PresetMetrics {
     /// Peak-to-RMS ratio in dB.
     pub fn crest_db(&self) -> f32 {
         20.0 * (self.sample_peak.max(1e-9) / self.rms.max(1e-9)).log10()
+    }
+}
+
+/// Raw output of the shared engine render, before latency alignment.
+#[derive(Clone, Debug)]
+pub struct RenderedPreset {
+    /// Left channel, including the reported engine latency.
+    pub l: Vec<f32>,
+    /// Right channel, including the reported engine latency.
+    pub r: Vec<f32>,
+    /// Deepest per-sample limiter gain reduction over the render.
+    pub limiter_min_db: f32,
+    /// Wall-clock render time.
+    pub render_ms: f64,
+    /// Engine latency in samples; call [`RenderedPreset::align`] once.
+    pub latency: usize,
+}
+
+impl RenderedPreset {
+    /// Drop the reported latency from the head and pad the tail so the output
+    /// lines up sample-accurately with the input. This is the one alignment
+    /// rule used by the CLI, the audition renders and the contract meter.
+    pub fn align(&mut self, frames: usize) {
+        let latency = self.latency.min(self.l.len());
+        if latency > 0 {
+            self.l.drain(..latency);
+            self.r.drain(..latency.min(self.r.len()));
+            self.l.resize(frames, 0.0);
+            self.r.resize(frames, 0.0);
+        }
+        self.latency = 0;
     }
 }
 
@@ -204,32 +235,39 @@ pub fn measure_preset(preset: &Preset, overrides: &[(ParamId, f32)]) -> Result<P
     )
 }
 
-/// Render/measure at an explicit block size for the block-invariance test.
+/// One engine render of a preset (or the default patch when `preset` is
+/// `None`) with an arbitrary input buffer.
 ///
-/// Production callers should use [`measure_preset`] so the contract stays at
-/// one block size. This entry point exists only to prove that the measured
-/// limiter minimum is independent of host buffer size.
-pub fn measure_preset_at_block(
-    preset: &Preset,
-    overrides: &[(ParamId, f32)],
+/// This primitive owns the engine setup, block loop and limiter tracking. The
+/// CLI's file/tone renderer, the audition renders, the contract measurement
+/// and the quality harness all call it; only the alignment policy differs via
+/// [`RenderedPreset::align`].
+pub fn render_preset(
+    preset: Option<&Preset>,
+    input_l: &[f32],
+    input_r: &[f32],
     sample_rate: u32,
-    seconds: f32,
-    note: f32,
     block: usize,
-) -> Result<PresetMetrics, String> {
+    overrides: &[(ParamId, f32)],
+    tempo: Option<f32>,
+) -> Result<RenderedPreset, String> {
     let block = block.clamp(1, crate::MAX_BLOCK_SIZE);
-    let (input_l, input_r) = diagnostic_pluck(note, seconds, sample_rate);
-    let frames = input_l.len();
+    let frames = input_l.len().max(input_r.len());
     let mut engine = Engine::new();
     engine.prepare(&PrepareCtx {
         sample_rate: sample_rate as f32,
         max_block: block,
     });
-    engine.apply_preset(preset)?;
+    if let Some(preset) = preset {
+        engine.apply_preset(preset)?;
+    }
+    if let Some(bpm) = tempo {
+        engine.set_tempo(bpm);
+    }
     if !overrides.is_empty() {
         let mut p: Params = *engine.params();
-        for &(id, v) in overrides {
-            p.set(id, v);
+        for &(id, value) in overrides {
+            p.set(id, value);
         }
         engine.set_params(&p);
     }
@@ -243,31 +281,51 @@ pub fn measure_preset_at_block(
     let mut pos = 0usize;
     while pos < frames {
         let n = block.min(frames - pos);
-        bl[..n].copy_from_slice(&input_l[pos..pos + n]);
-        br[..n].copy_from_slice(&input_r[pos..pos + n]);
+        for i in 0..n {
+            bl[i] = *input_l.get(pos + i).unwrap_or(&0.0);
+            br[i] = *input_r.get(pos + i).unwrap_or(&0.0);
+        }
         engine.process(&mut bl[..n], &mut br[..n]);
         out_l.extend_from_slice(&bl[..n]);
         out_r.extend_from_slice(&br[..n]);
         pos += n;
     }
-    let render_ms = start.elapsed().as_secs_f64() * 1000.0;
-    let limiter_min_db = engine.limiter_min_reduction_db();
+    Ok(RenderedPreset {
+        l: out_l,
+        r: out_r,
+        limiter_min_db: engine.limiter_min_reduction_db(),
+        render_ms: start.elapsed().as_secs_f64() * 1000.0,
+        latency: engine.latency() as usize,
+    })
+}
 
-    // Match the file-render path: drop the engine latency from the head and
-    // pad the tail, so every metric (especially true peak) is measured on the
-    // aligned signal a host receives.
-    let latency = engine.latency() as usize;
-    if latency > 0 && latency < out_l.len() {
-        out_l.drain(..latency);
-        out_r.drain(..latency);
-        out_l.resize(frames, 0.0);
-        out_r.resize(frames, 0.0);
-    }
+/// Render and measure at an explicit block size for the block-invariance test.
+/// Private so production callers cannot bypass [`CONTRACT_BLOCK`].
+fn measure_preset_at_block(
+    preset: &Preset,
+    overrides: &[(ParamId, f32)],
+    sample_rate: u32,
+    seconds: f32,
+    note: f32,
+    block: usize,
+) -> Result<PresetMetrics, String> {
+    let (input_l, input_r) = diagnostic_pluck(note, seconds, sample_rate);
+    let frames = input_l.len();
+    let mut rendered = render_preset(
+        Some(preset),
+        &input_l,
+        &input_r,
+        sample_rate,
+        block,
+        overrides,
+        None,
+    )?;
+    rendered.align(frames);
 
     let mut finite = true;
     let mut sample_peak = 0.0f32;
     let mut sum_sq = 0.0f64;
-    for (&a, &b) in out_l.iter().zip(out_r.iter()) {
+    for (&a, &b) in rendered.l.iter().zip(rendered.r.iter()) {
         if !a.is_finite() || !b.is_finite() {
             finite = false;
             continue;
@@ -275,25 +333,32 @@ pub fn measure_preset_at_block(
         sample_peak = sample_peak.max(a.abs()).max(b.abs());
         sum_sq += (a as f64) * (a as f64) + (b as f64) * (b as f64);
     }
-    let count = (out_l.len() + out_r.len()).max(1) as f64;
+    let count = (rendered.l.len() + rendered.r.len()).max(1) as f64;
     let rms = (sum_sq / count).sqrt() as f32;
-    let loud = loudness::measure(&out_l, &out_r, sample_rate as f32);
+    let loud = loudness::measure(&rendered.l, &rendered.r, sample_rate as f32);
     Ok(PresetMetrics {
         sample_peak,
         rms,
         integrated_lufs: loud.integrated_lufs,
         true_peak_db: loud.true_peak_db,
-        limiter_min_db,
+        limiter_min_db: rendered.limiter_min_db,
         finite,
-        render_ms,
+        render_ms: rendered.render_ms,
     })
 }
 
 /// The deterministic diagnostic pluck shared by the CLI and the contract.
 pub fn diagnostic_pluck(note: f32, seconds: f32, sample_rate: u32) -> (Vec<f32>, Vec<f32>) {
+    let frames = (seconds * sample_rate as f32) as usize;
+    diagnostic_pluck_frames(frames, note, sample_rate)
+}
+
+/// Frame-count form of [`diagnostic_pluck`] for callers that already know the
+/// buffer length. Both forms share this exact generator.
+pub fn diagnostic_pluck_frames(frames: usize, note: f32, sample_rate: u32) -> (Vec<f32>, Vec<f32>) {
     let sr = sample_rate as f32;
     let freq = 440.0 * 2f32.powf((note - 69.0) / 12.0);
-    let n = (seconds * sr) as usize;
+    let n = frames;
     let period = (sr / freq).round().max(2.0) as usize;
     let mut buf = vec![0.0f32; period];
     let mut seed = 0x1234_5678u32;
@@ -317,7 +382,32 @@ pub fn diagnostic_pluck(note: f32, seconds: f32, sample_rate: u32) -> (Vec<f32>,
     (out.clone(), out)
 }
 
-/// The standard window as documented by the preset module.
-pub fn standard_bounds() -> (f32, f32) {
-    (LOUDNESS_MIN_LUFS, LOUDNESS_MAX_LUFS)
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn limiter_minimum_is_identical_across_render_blocks() {
+        let preset = crate::preset::find("Recto Modern").expect("Recto Modern");
+        let mut measured = Vec::new();
+        for block in [1usize, 32, 128, 512] {
+            let m = measure_preset_at_block(
+                preset,
+                &[],
+                CONTRACT_SAMPLE_RATE,
+                CONTRACT_SECONDS,
+                CONTRACT_NOTE,
+                block,
+            )
+            .unwrap_or_else(|e| panic!("block {block}: {e}"));
+            measured.push((block, m.limiter_min_db));
+        }
+        let reference = measured[0].1;
+        for &(block, value) in &measured[1..] {
+            assert!(
+                (value - reference).abs() < 1e-6,
+                "limiter minimum changed with block size: {measured:?} (1 vs {block})"
+            );
+        }
+    }
 }

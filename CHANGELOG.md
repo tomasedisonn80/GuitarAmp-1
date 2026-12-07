@@ -13,9 +13,10 @@ All notable changes to AmpForge are documented here. The format follows
   relative gating, and 4× oversampled true peak. Pure Rust, no new crates.
 - `ampforge loudness` measures any factory preset or PCM WAV file; `ampforge
   check` now prints per-preset LKFS and true peak plus the library spread.
-- `amp-core::preset_metrics` is the single render-and-measure implementation
-  for preset contract checks, at a documented 512-sample block size. The CLI
-  and quality suite both call it; the old command and test render loops are
+- `amp-core::preset_metrics` owns the one engine render primitive and the
+  single preset measurement for contract checks, at a documented 512-sample
+  block size. `ampforge check`, `ampforge loudness --preset`, `ampforge tone`
+  and the quality harness all use it; the old command/test render loops are
   gone.
 - Contract failures are tested at both boundaries: the shared `ContractReport`
   rejects out-of-window, over-peak and over-limited fixtures, and the real

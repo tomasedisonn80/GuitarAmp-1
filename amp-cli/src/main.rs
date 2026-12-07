@@ -15,9 +15,7 @@
 
 use std::env;
 use std::process::ExitCode;
-use std::time::Instant;
 
-use amp_core::chain::{Engine, PrepareCtx};
 use amp_core::dsp::wav::{self, AudioFile, WavFormat};
 use amp_core::loudness;
 use amp_core::params::{self, ParamId};
@@ -573,8 +571,8 @@ fn to_stereo(f: &AudioFile) -> (Vec<f32>, Vec<f32>) {
     (l, r)
 }
 
-/// Run the engine over a whole buffer, trimming the reported latency so the
-/// file lines up sample-accurately with the input.
+/// Run the shared engine render over a whole buffer and align the reported
+/// latency so the file lines up sample-accurately with the input.
 fn render(
     preset: Option<&Preset>,
     sr: u32,
@@ -583,47 +581,10 @@ fn render(
     overrides: &[(ParamId, f32)],
 ) -> Result<(Vec<f32>, Vec<f32>, f64), String> {
     let frames = l.len().max(r.len());
-    let mut engine = Engine::new();
-    engine.prepare(&PrepareCtx {
-        sample_rate: sr as f32,
-        max_block: BLOCK,
-    });
-    if let Some(p) = preset {
-        engine.apply_preset(p)?;
-    }
-    if !overrides.is_empty() {
-        let mut p = *engine.params();
-        for &(id, v) in overrides {
-            p.set(id, v);
-        }
-        engine.set_params(&p);
-    }
-    let latency = engine.latency() as usize;
-    let mut out_l = Vec::with_capacity(frames);
-    let mut out_r = Vec::with_capacity(frames);
-    let mut bl = vec![0.0f32; BLOCK];
-    let mut br = vec![0.0f32; BLOCK];
-    let start = Instant::now();
-    let mut pos = 0usize;
-    while pos < frames {
-        let n = BLOCK.min(frames - pos);
-        for i in 0..n {
-            bl[i] = *l.get(pos + i).unwrap_or(&0.0);
-            br[i] = *r.get(pos + i).unwrap_or(&0.0);
-        }
-        engine.process(&mut bl[..n], &mut br[..n]);
-        out_l.extend_from_slice(&bl[..n]);
-        out_r.extend_from_slice(&br[..n]);
-        pos += n;
-    }
-    // Drop the latency from the head and pad the tail so lengths match.
-    let trimmed_l = out_l.split_off(latency.min(out_l.len()));
-    let trimmed_r = out_r.split_off(latency.min(out_r.len()));
-    let mut final_l = trimmed_l;
-    let mut final_r = trimmed_r;
-    final_l.resize(frames, 0.0);
-    final_r.resize(frames, 0.0);
-    Ok((final_l, final_r, start.elapsed().as_secs_f64() * 1000.0))
+    let mut rendered =
+        preset_metrics::render_preset(preset, &l, &r, sr, BLOCK, overrides, None)?;
+    rendered.align(frames);
+    Ok((rendered.l, rendered.r, rendered.render_ms))
 }
 
 fn report(f: &AudioFile, ms: f64) {

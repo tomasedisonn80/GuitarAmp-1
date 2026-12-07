@@ -59,7 +59,7 @@ fn documented_quiet_exceptions_match_preset_data() {
             .unwrap_or_else(|_| panic!("{name}: bad measured value {measured_text}"));
         assert!(!row[3].is_empty(), "{name}: missing documented reason");
 
-        let (p, data_min, data_max, _reason) = exceptions
+        let (p, data_min, data_max, data_reason) = exceptions
             .iter()
             .find(|(p, _, _, _)| p.name == name)
             .unwrap_or_else(|| panic!("{name}: documented exception is not in the preset data"));
@@ -67,6 +67,10 @@ fn documented_quiet_exceptions_match_preset_data() {
         assert!(
             (min - data_min).abs() < 1e-4 && (max - data_max).abs() < 1e-4,
             "{name}: docs declare {min}..{max} LUFS but preset data declares {data_min}..{data_max}"
+        );
+        assert_eq!(
+            row[3], *data_reason,
+            "{name}: documented reason differs from the preset data"
         );
         let actual = measure_preset(p, &[])
             .unwrap_or_else(|e| panic!("{name}: shared measurement failed: {e}"))
@@ -76,6 +80,17 @@ fn documented_quiet_exceptions_match_preset_data() {
             "{name}: docs say {measured} LUFS but the shared measurement reads {actual:.2} LUFS"
         );
     }
+
+    let standard = preset::presets().len() - exceptions.len();
+    assert!(
+        docs.contains(&format!("({standard} presets)")),
+        "docs/PRESETS.md must state the standard-window count as {standard} presets"
+    );
+    let readme = include_str!("../../README.md");
+    assert!(
+        readme.contains(&format!("{standard} sit inside")),
+        "README.md must state the standard-window count as {standard}"
+    );
 
     for (p, _, _, _) in &exceptions {
         assert!(

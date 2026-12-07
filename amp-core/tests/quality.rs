@@ -14,7 +14,9 @@ use std::f32::consts::TAU;
 use amp_core::chain::{Engine, PrepareCtx};
 use amp_core::params::{self as P};
 use amp_core::preset::{self, Preset};
-use amp_core::preset_metrics::{measure_preset, ContractReport};
+use amp_core::preset_metrics::{
+    diagnostic_pluck_frames, measure_preset, render_preset, ContractReport,
+};
 
 // ---------------------------------------------------------------------------
 // Signals and rendering
@@ -22,30 +24,7 @@ use amp_core::preset_metrics::{measure_preset, ContractReport};
 
 /// A deterministic Karplus-Strong pluck, mono duplicated to stereo.
 fn pluck(n: usize, sr: f32, midi: f32) -> (Vec<f32>, Vec<f32>) {
-    let freq = 440.0 * 2f32.powf((midi - 69.0) / 12.0);
-    let period = (sr / freq).round().max(2.0) as usize;
-    let mut buf = vec![0.0f32; period];
-    // Exactly the CLI's diagnostic pluck (seed, body resonance and all), so
-    // these measurements line up with `ampforge check` and its calibration.
-    let mut seed = 0x1234_5678u32;
-    for v in buf.iter_mut() {
-        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-        *v = (seed >> 8) as f32 / (1 << 24) as f32 * 2.0 - 1.0;
-    }
-    let mut out = Vec::with_capacity(n);
-    let mut idx = 0usize;
-    let mut prev = 0.0f32;
-    for i in 0..n {
-        let v = buf[idx];
-        let mixed = 0.5 * (v + prev) * 0.996;
-        prev = v;
-        buf[idx] = mixed;
-        idx = (idx + 1) % period;
-        let env = if i < 64 { i as f32 / 64.0 } else { 1.0 };
-        let body = (i as f32 * 0.0009).sin() * 0.03;
-        out.push((v + body) * env * 0.7);
-    }
-    (out.clone(), out)
+    diagnostic_pluck_frames(n, midi, sr as u32)
 }
 
 fn sine(n: usize, sr: f32, freq: f32, amp: f32) -> (Vec<f32>, Vec<f32>) {
@@ -88,7 +67,9 @@ fn preset(name: &str) -> &'static Preset {
     preset::find(name).unwrap_or_else(|| panic!("missing factory preset '{name}'"))
 }
 
-/// Stream `input` through a fresh engine with a preset and plain overrides.
+/// Stream `input` through the shared core render primitive with a preset and
+/// plain overrides, then derive the local signal statistics the spectral tests
+/// need. There is no engine/render loop here.
 fn render_with(
     preset_name: &str,
     sr: u32,
@@ -97,60 +78,34 @@ fn render_with(
     overrides: &[(P::ParamId, f32)],
     bpm: Option<f32>,
 ) -> Rendered {
-    let block = block.clamp(1, amp_core::MAX_BLOCK_SIZE);
-    let mut e = Engine::new();
-    e.prepare(&PrepareCtx {
-        sample_rate: sr as f32,
-        max_block: block,
-    });
-    e.apply_preset(preset(preset_name))
-        .unwrap_or_else(|err| panic!("{preset_name}: {err}"));
-    if let Some(bpm) = bpm {
-        e.set_tempo(bpm);
-    }
-    if !overrides.is_empty() {
-        let mut p = *e.params();
-        for &(id, v) in overrides {
-            p.set(id, v);
-        }
-        e.set_params(&p);
-    }
-
     let frames = input.0.len().max(input.1.len());
-    let mut out_l = Vec::with_capacity(frames);
-    let mut out_r = Vec::with_capacity(frames);
-    let mut bl = vec![0.0f32; block];
-    let mut br = vec![0.0f32; block];
+    let mut rendered = render_preset(
+        Some(preset(preset_name)),
+        &input.0,
+        &input.1,
+        sr,
+        block,
+        overrides,
+        bpm,
+    )
+    .unwrap_or_else(|err| panic!("{preset_name}: {err}"));
+    rendered.align(frames);
+
     let mut peak = 0.0f32;
     let mut sum_sq = 0.0f64;
     let mut finite = true;
-    let mut pos = 0usize;
-    while pos < frames {
-        let n = block.min(frames - pos);
-        for i in 0..n {
-            bl[i] = *input.0.get(pos + i).unwrap_or(&0.0);
-            br[i] = *input.1.get(pos + i).unwrap_or(&0.0);
+    for (&a, &b) in rendered.l.iter().zip(rendered.r.iter()) {
+        if !a.is_finite() || !b.is_finite() {
+            finite = false;
+            continue;
         }
-        e.process(&mut bl[..n], &mut br[..n]);
-        for i in 0..n {
-            let (a, b) = (bl[i], br[i]);
-            if !a.is_finite() || !b.is_finite() {
-                finite = false;
-                out_l.push(0.0);
-                out_r.push(0.0);
-                continue;
-            }
-            peak = peak.max(a.abs()).max(b.abs());
-            sum_sq += (a as f64) * (a as f64) + (b as f64) * (b as f64);
-            out_l.push(a);
-            out_r.push(b);
-        }
-        pos += n;
+        peak = peak.max(a.abs()).max(b.abs());
+        sum_sq += (a as f64) * (a as f64) + (b as f64) * (b as f64);
     }
-    let count = (out_l.len() + out_r.len()).max(1) as f64;
+    let count = (rendered.l.len() + rendered.r.len()).max(1) as f64;
     Rendered {
-        l: out_l,
-        r: out_r,
+        l: rendered.l,
+        r: rendered.r,
         peak,
         rms: (sum_sq / count).sqrt() as f32,
         finite,
