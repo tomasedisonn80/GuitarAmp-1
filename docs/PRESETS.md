@@ -26,7 +26,7 @@ so `ampforge check` and the quality suite measure the same performance.
 - **Target:** −14.0 LUFS integrated.
 - **Standard window:** −15.5 … −12.5 LUFS (143 presets).
 - **Peak ceiling:** 0.70 sample peak, with limiter gain reduction no deeper
-  than −4.5 dB.
+  than −4.5 dB (the bank's current worst measurement is −4.2 dB).
 - **Relative character:** clean and ambient sounds sit toward the lower edge of
   the window; crunch, rock, metal and lead sounds sit toward the upper edge, so
   a high-gain patch still reads forward without flattening the bank.
